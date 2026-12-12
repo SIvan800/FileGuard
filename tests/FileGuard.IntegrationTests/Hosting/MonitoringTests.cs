@@ -1,0 +1,242 @@
+using FileGuard.Cli.Composition;
+using FileGuard.Cli.Hosting;
+using FileGuard.Core.Services;
+using FileGuard.Core.Settings;
+using FileGuard.IntegrationTests.Support;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace FileGuard.IntegrationTests.Hosting;
+
+/// <summary>
+/// The Week 2 demo in automated form: the real FileGuard (real watchers, queues, analyzer and scans) running on real temporary directories,
+/// with the console messages captured. Each test takes a baseline, starts the monitoring, makes a change the way a user or a program would,
+/// and waits for the matching message.
+/// </summary>
+public sealed class MonitoringTests : IAsyncDisposable
+{
+    private readonly TempDirectory _temp = new();
+    private readonly CapturingLoggerProvider _log = new();
+    private ServiceProvider? _services;
+    private IHostedService? _monitor;
+
+    private FileGuardSettings SettingsFor(params string[] monitored) => new()
+    {
+        MonitoredDirectories = [.. monitored],
+        BaselineDirectory = _temp.Combine("baseline"),
+        Pipeline = new PipelineSettings
+        {
+            MaxReadAttempts = 40,
+            RetryDelay = TimeSpan.FromMilliseconds(50),
+            MaxRetryDelay = TimeSpan.FromMilliseconds(100),
+            WatcherRestartDelay = TimeSpan.FromMilliseconds(200),
+        },
+        Reconciliation = new ReconciliationSettings
+        {
+            FullRehashOnStartup = true,
+            MetadataScanInterval = TimeSpan.FromSeconds(1),
+            FullRehashInterval = TimeSpan.FromHours(1),
+            MinimumGapBetweenScans = TimeSpan.FromMilliseconds(100),
+        },
+    };
+
+    // Takes the baseline of the current state of the directory, exactly as the first run of FileGuard would.
+    private async Task<Cli.Hosting.StartupResult> TakeBaselineAsync(FileGuardSettings settings)
+    {
+        _services = new ServiceCollection()
+            .AddLogging(builder => builder.AddProvider(_log).SetMinimumLevel(LogLevel.Debug))
+            .AddFileGuard(settings)
+            .BuildServiceProvider();
+
+        var result = await _services.GetRequiredService<StartupRunner>().RunAsync(false, new StringWriter());
+        Assert.Equal(StartupRunner.Success, result.ExitCode);
+        return result;
+    }
+
+    private async Task StartMonitoringAsync(Cli.Hosting.StartupResult startup)
+    {
+        _services!.GetRequiredService<ChangeTracker>().Load(startup.Baseline!);
+        _monitor = _services!.GetServices<IHostedService>().Single();
+        await _monitor.StartAsync(CancellationToken.None);
+    }
+
+    // Waits until the startup scan has finished and the analyzer has worked through everything it queued.
+    // A change made before that point can be seen by the scan and by the watcher at the same time, and then it is reported
+    // as whatever was noticed first (for example "Deleted" and "Created" instead of "Renamed"); tests of exact wording wait for this first.
+    private async Task WaitForStartupToSettleAsync()
+    {
+        var queue = _services!.GetRequiredService<FileGuard.Core.Pipeline.AnalysisQueue>();
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished") && queue.PendingCount == 0, "the startup scan to finish and its work to be analysed");
+        await Task.Delay(300);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_monitor is not null)
+        {
+            await _monitor.StopAsync(CancellationToken.None);
+        }
+
+        if (_services is not null)
+        {
+            await _services.DisposeAsync();
+        }
+
+        _temp.Dispose();
+    }
+
+    [Fact]
+    public async Task ModifiedFile_IsReported()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", "original");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        await File.WriteAllTextAsync(file, "something completely different");
+
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "a Modified message for the file");
+    }
+
+    [Fact]
+    public async Task NewFile_IsReported()
+    {
+        _temp.CreateDirectory("monitored");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+
+        var file = _temp.CreateFile(@"monitored\new.txt", "hello");
+
+        await Eventually.TrueAsync(() => _log.Contains($"Created: {file}"), "a Created message for the file");
+    }
+
+    [Fact]
+    public async Task DeletedFile_IsReported()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+
+        File.Delete(file);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Deleted: {file}"), "a Deleted message for the file");
+    }
+
+    [Fact]
+    public async Task RenamedFile_IsReported()
+    {
+        var oldPath = _temp.CreateFile(@"monitored\report.docx");
+        var newPath = _temp.Combine(@"monitored\report.docx.locked");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        File.Move(oldPath, newPath);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Renamed: {oldPath} -> {newPath}"), "a Renamed message");
+    }
+
+    [Fact]
+    public async Task RewritingAFileWithTheSameContent_IsNotAChange()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", "same");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        await File.WriteAllTextAsync(file, "same");
+
+        await Eventually.StaysFalseAsync(() => _log.Contains("Modified:"), TimeSpan.FromSeconds(1.5), "identical content is not a change");
+    }
+
+    [Fact]
+    public async Task ChangeMadeWhileFileGuardWasNotRunning_IsFoundByTheStartupScan()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", "original");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+
+        // FileGuard is "off": the monitoring has not been started yet.
+        await File.WriteAllTextAsync(file, "changed while FileGuard was off");
+        var added = _temp.CreateFile(@"monitored\added-while-off.txt");
+        await StartMonitoringAsync(startup);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "the startup scan to find the modified file");
+        await Eventually.TrueAsync(() => _log.Contains($"Created: {added}"), "the startup scan to find the added file");
+    }
+
+    [Fact]
+    public async Task FileMissingAtStartup_IsReportedAsDeleted()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt");
+        _temp.CreateFile(@"monitored\other.txt");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        File.Delete(file);
+
+        await StartMonitoringAsync(startup);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Deleted: {file}"), "the startup scan to find the deleted file");
+    }
+
+    [Fact]
+    public async Task LockedFile_IsRetriedUntilItCanBeRead()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", "original");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        // Another program changes the file and keeps it locked for a moment.
+        await using (var held = new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await held.WriteAsync("new content written by another program"u8.ToArray());
+            await held.FlushAsync();
+            await Task.Delay(500);
+            Assert.False(_log.Contains($"Modified: {file}"), "a locked file cannot be verified yet");
+        }
+
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "the retry to succeed once the lock was released");
+    }
+
+    [Fact]
+    public async Task ChangeInASubdirectory_IsReported()
+    {
+        var file = _temp.CreateFile(@"monitored\deep\deeper\report.txt", "original");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+
+        await File.WriteAllTextAsync(file, "changed deep inside");
+
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "a Modified message for the nested file");
+    }
+
+    [Fact]
+    public async Task DeletingADirectory_ReportsItsFilesAsDeleted_ThroughAScan()
+    {
+        var first = _temp.CreateFile(@"monitored\sub\a.txt");
+        var second = _temp.CreateFile(@"monitored\sub\b.txt");
+        _temp.CreateFile(@"monitored\keep.txt");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        Directory.Delete(_temp.Combine(@"monitored\sub"), recursive: true);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Deleted: {first}") && _log.Contains($"Deleted: {second}"),
+            "both files of the deleted directory to be reported");
+    }
+
+    [Fact]
+    public async Task StoppingTheMonitor_StopsReporting()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", "original");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        await _monitor!.StopAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(file, "changed after stopping");
+
+        await Eventually.StaysFalseAsync(() => _log.Contains("Modified:"), TimeSpan.FromSeconds(1.5), "nothing is reported after stopping");
+    }
+}

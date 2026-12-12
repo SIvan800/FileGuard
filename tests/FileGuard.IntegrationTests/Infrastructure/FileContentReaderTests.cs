@@ -1,4 +1,4 @@
-﻿using System.Security.AccessControl;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using FileGuard.Core.Models;
 using FileGuard.Infrastructure.FileSystem;
@@ -99,5 +99,74 @@ public class FileContentReaderTests
         await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _reader.ReadAsync(path, cancellation.Token));
+    }
+
+    [Fact]
+    public async Task SuccessfulRead_CarriesTheFilesModificationTime()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.CreateFile("a.txt");
+
+        var result = await _reader.ReadAsync(path);
+
+        Assert.Equal(File.GetLastWriteTimeUtc(path), result.LastWriteTimeUtc);
+    }
+
+    [Fact]
+    public async Task Directory_IsReportedAsADirectory()
+    {
+        using var temp = new TempDirectory();
+        var directory = temp.CreateDirectory("sub");
+
+        var result = await _reader.ReadAsync(directory);
+
+        Assert.Equal(FileReadStatus.IsDirectory, result.Status);
+    }
+
+    [Fact]
+    public async Task FileThatChangesWhileItIsRead_IsReportedAsUnstable()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.CreateFile("busy.bin", new byte[20 * 1024 * 1024]);
+        using var stop = new CancellationTokenSource();
+
+        // Another program keeps touching the file while FileGuard reads it.
+        var writer = Task.Run(async () =>
+        {
+            var tick = 0L;
+            while (!stop.IsCancellationRequested)
+            {
+                File.SetLastWriteTimeUtc(path, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddTicks(++tick));
+                await Task.Delay(1);
+            }
+        });
+
+        try
+        {
+            var sawUnstable = false;
+            for (var attempt = 0; attempt < 30 && !sawUnstable; attempt++)
+            {
+                sawUnstable = (await _reader.ReadAsync(path)).Status == FileReadStatus.Unstable;
+            }
+
+            Assert.True(sawUnstable, "A file that changes during the read must not be reported as a clean read.");
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await writer;
+        }
+    }
+
+    [Fact]
+    public async Task FileThatDoesNotChange_IsNeverUnstable()
+    {
+        using var temp = new TempDirectory();
+        var path = temp.CreateFile("quiet.bin", new byte[5 * 1024 * 1024]);
+
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            Assert.Equal(FileReadStatus.Success, (await _reader.ReadAsync(path)).Status);
+        }
     }
 }
