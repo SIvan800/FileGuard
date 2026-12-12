@@ -1,0 +1,153 @@
+﻿using FileGuard.Core.Settings;
+
+namespace FileGuard.UnitTests.Settings;
+
+public class SettingsValidatorTests
+{
+    private const string DefaultBaselineDirectory = @"C:\FileGuardBaseline";
+
+    private static FileGuardSettings SettingsWithBaselineDirectory(string baselineDirectory, params string[] directories) =>
+        new() { MonitoredDirectories = [.. directories], BaselineDirectory = baselineDirectory };
+
+    private static FileGuardSettings Settings(params string[] directories) =>
+        SettingsWithBaselineDirectory(DefaultBaselineDirectory, directories);
+
+    [Fact]
+    public void OneValidDirectory_HasNoErrors()
+    {
+        Assert.Empty(SettingsValidator.Validate(Settings(@"C:\Test")));
+    }
+
+    [Fact]
+    public void FiveValidDirectories_HaveNoErrors()
+    {
+        var settings = Settings(@"C:\A", @"C:\B", @"C:\C", @"D:\D", @"E:\E");
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+    }
+
+    [Fact]
+    public void NoDirectories_IsAnError()
+    {
+        var errors = SettingsValidator.Validate(Settings());
+
+        var error = Assert.Single(errors);
+        Assert.Contains("No monitored directories", error);
+    }
+
+    [Fact]
+    public void SixDirectories_IsAnError()
+    {
+        var errors = SettingsValidator.Validate(Settings(@"C:\A", @"C:\B", @"C:\C", @"C:\D", @"C:\E", @"C:\F"));
+
+        var error = Assert.Single(errors);
+        Assert.Contains("At most 5", error);
+    }
+
+    [Fact]
+    public void BlankDirectory_IsAnError()
+    {
+        var errors = SettingsValidator.Validate(Settings(@"C:\A", "  "));
+
+        var error = Assert.Single(errors);
+        Assert.Contains("MonitoredDirectories[1] is empty", error);
+    }
+
+    [Theory]
+    [InlineData(@"Documents")]
+    [InlineData(@"..\Documents")]
+    [InlineData(@"\Documents")]
+    public void RelativePath_IsAnError(string directory)
+    {
+        var errors = SettingsValidator.Validate(Settings(directory));
+
+        var error = Assert.Single(errors);
+        Assert.Contains("not a full path", error);
+        Assert.Contains(directory, error);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Test", @"C:\Test")]
+    [InlineData(@"C:\Test", @"c:\TEST\")]
+    [InlineData(@"C:\Test", @"C:\Other\..\Test")]
+    public void SameDirectoryTwice_IsAnError(string first, string second)
+    {
+        var errors = SettingsValidator.Validate(Settings(first, second));
+
+        var error = Assert.Single(errors);
+        Assert.Contains("listed more than once", error);
+    }
+
+    [Fact]
+    public void DirectoryInsideAnother_IsAnError()
+    {
+        var errors = SettingsValidator.Validate(Settings(@"C:\Test", @"C:\Test\Sub"));
+
+        var error = Assert.Single(errors);
+        Assert.Contains(@"'C:\Test\Sub' is inside 'C:\Test'", error);
+    }
+
+    [Fact]
+    public void DirectoryInsideAnother_IsAnError_WhenListedInnerFirst()
+    {
+        var errors = SettingsValidator.Validate(Settings(@"C:\Test\Sub", @"C:\Test"));
+
+        var error = Assert.Single(errors);
+        Assert.Contains(@"'C:\Test\Sub' is inside 'C:\Test'", error);
+    }
+
+    [Fact]
+    public void DirectoriesWithSimilarNames_AreNotNested()
+    {
+        Assert.Empty(SettingsValidator.Validate(Settings(@"C:\Data", @"C:\Data2")));
+    }
+
+    [Fact]
+    public void BlankBaselineDirectory_IsAnError()
+    {
+        var errors = SettingsValidator.Validate(SettingsWithBaselineDirectory("", @"C:\Test"));
+
+        var error = Assert.Single(errors);
+        Assert.Contains("BaselineDirectory is empty", error);
+    }
+
+    [Fact]
+    public void RelativeBaselineDirectory_IsAnError()
+    {
+        var errors = SettingsValidator.Validate(SettingsWithBaselineDirectory(@"baseline", @"C:\Test"));
+
+        var error = Assert.Single(errors);
+        Assert.Contains("BaselineDirectory 'baseline' is not a full path", error);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Test")]
+    [InlineData(@"c:\test\")]
+    [InlineData(@"C:\Test\Baseline")]
+    public void BaselineDirectoryEqualToOrInsideAMonitoredDirectory_IsAnError(string baselineDirectory)
+    {
+        var errors = SettingsValidator.Validate(SettingsWithBaselineDirectory(baselineDirectory, @"C:\Test"));
+
+        var error = Assert.Single(errors);
+        Assert.Contains("must not be the monitored directory", error);
+    }
+
+    [Fact]
+    public void BaselineDirectoryNextToAMonitoredDirectory_IsValid()
+    {
+        Assert.Empty(SettingsValidator.Validate(SettingsWithBaselineDirectory(@"C:\Test2", @"C:\Test")));
+    }
+
+    [Fact]
+    public void SeveralProblems_AreAllReported()
+    {
+        var settings = Settings(@"", @"Documents", @"C:\Test", @"C:\Test\Sub");
+
+        var errors = SettingsValidator.Validate(settings);
+
+        Assert.Equal(3, errors.Count);
+        Assert.Contains(errors, e => e.Contains("is empty"));
+        Assert.Contains(errors, e => e.Contains("not a full path"));
+        Assert.Contains(errors, e => e.Contains("is inside"));
+    }
+}
