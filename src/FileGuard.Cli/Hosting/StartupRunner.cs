@@ -1,4 +1,4 @@
-﻿using FileGuard.Cli.Ui;
+using FileGuard.Cli.Ui;
 using FileGuard.Core.Interfaces;
 using FileGuard.Core.Models;
 using FileGuard.Core.Settings;
@@ -13,7 +13,7 @@ namespace FileGuard.Cli.Hosting;
 /// It only knows these components through their interfaces; which real classes are used is decided in AddFileGuard.
 /// Program.cs starts it once, when FileGuard launches. Each step runs only if the previous one succeeded;
 /// a failing step prints all of its problems and stops FileGuard with exit code 1.
-/// Later weeks will extend this sequence with the live monitoring.
+/// When it succeeds, Program.cs starts the live monitoring (FileGuardHostedService) with the baseline it returns.
 /// </summary>
 public sealed class StartupRunner(
     FileGuardSettings settings,
@@ -32,7 +32,8 @@ public sealed class StartupRunner(
     public const int Failure = 1;
 
     /// <summary>
-    /// Runs the whole startup sequence and returns the exit code of the program.
+    /// Runs the whole startup sequence and returns the exit code of the program, together with the baseline that
+    /// monitoring will compare against when startup succeeded.
     /// The sequence is: check the settings, check the directories, then either keep the baseline that already exists
     /// or build a new one.
     /// The rebaseline option is the user's explicit request (the --rebaseline command-line option) to ignore any saved baseline
@@ -42,8 +43,8 @@ public sealed class StartupRunner(
     /// <param name="rebaseline">True when the user started FileGuard with --rebaseline.</param>
     /// <param name="output">Where all messages are written (the console in production, a StringWriter in tests).</param>
     /// <param name="cancellationToken">Cancelled when the user presses Ctrl+C, so a long scan can stop cleanly.</param>
-    /// <returns>Success (0) when startup completed, or Failure (1) when a problem stopped it.</returns>
-    public async Task<int> RunAsync(bool rebaseline, TextWriter output, CancellationToken cancellationToken = default)
+    /// <returns>An exit code of Success (0) with the baseline when startup completed, or Failure (1) when a problem stopped it.</returns>
+    public async Task<StartupResult> RunAsync(bool rebaseline, TextWriter output, CancellationToken cancellationToken = default)
     {
         // Step 1: are the settings in appsettings.json sensible? (text rules only, nothing is touched on disk)
         var settingProblems = SettingsValidator.Validate(settings);
@@ -65,7 +66,7 @@ public sealed class StartupRunner(
             var existing = await TryLoadAsync(output, cancellationToken);
             if (existing.Failed)
             {
-                return Failure;
+                return new StartupResult(Failure);
             }
 
             if (existing.Baseline is not null)
@@ -81,7 +82,7 @@ public sealed class StartupRunner(
 
         output.WriteLine("Baseline created and saved.");
         BaselineSummary.Write(baseline, baselineStore.Location, output);
-        return Success;
+        return new StartupResult(Success, baseline);
     }
 
     /// <summary>
@@ -110,7 +111,7 @@ public sealed class StartupRunner(
     /// in appsettings.json, FileGuard refuses to continue: the old baseline describes other directories, and replacing it
     /// quietly would be a decision that belongs to the user. Otherwise the saved baseline is kept untouched and its summary is shown.
     /// </summary>
-    private int UseExisting(Baseline existing, TextWriter output)
+    private StartupResult UseExisting(Baseline existing, TextWriter output)
     {
         if (!DirectoryPaths.SameSet(existing.MonitoredDirectories, settings.MonitoredDirectories))
         {
@@ -122,19 +123,19 @@ public sealed class StartupRunner(
 
             output.WriteLine($"Baseline file: {baselineStore.Location}");
             output.WriteLine("Run FileGuard with --rebaseline to create a new baseline for the directories in appsettings.json.");
-            return Failure;
+            return new StartupResult(Failure);
         }
 
         output.WriteLine("Existing baseline loaded. Run FileGuard with --rebaseline to build a new one.");
         BaselineSummary.Write(existing, baselineStore.Location, output);
-        return Success;
+        return new StartupResult(Success, existing);
     }
 
     /// <summary>
     /// Reports a failed step: prints a heading and one line per problem, and returns the failure exit code.
     /// Every step that can fail ends through here, so all errors look the same to the user.
     /// </summary>
-    private static int Stop(TextWriter output, string heading, IReadOnlyList<string> problems)
+    private static StartupResult Stop(TextWriter output, string heading, IReadOnlyList<string> problems)
     {
         output.WriteLine(heading);
         foreach (var problem in problems)
@@ -142,6 +143,6 @@ public sealed class StartupRunner(
             output.WriteLine($"  - {problem}");
         }
 
-        return Failure;
+        return new StartupResult(Failure);
     }
 }

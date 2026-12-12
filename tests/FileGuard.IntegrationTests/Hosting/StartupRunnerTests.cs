@@ -1,4 +1,4 @@
-﻿using FileGuard.Cli.Composition;
+using FileGuard.Cli.Composition;
 using FileGuard.Cli.Hosting;
 using FileGuard.Core.Models;
 using FileGuard.Core.Settings;
@@ -25,9 +25,9 @@ public class StartupRunnerTests
         await using var services = new ServiceCollection().AddFileGuard(settings).BuildServiceProvider();
         var output = new StringWriter();
 
-        var exitCode = await services.GetRequiredService<StartupRunner>().RunAsync(rebaseline, output);
+        var result = await services.GetRequiredService<StartupRunner>().RunAsync(rebaseline, output);
 
-        return (exitCode, output.ToString());
+        return (result.ExitCode, output.ToString());
     }
 
     private static Task<Baseline?> LoadBaselineAsync(FileGuardSettings settings) =>

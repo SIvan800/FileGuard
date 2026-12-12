@@ -1,10 +1,12 @@
-﻿using FileGuard.Cli.Hosting;
+using FileGuard.Cli.Hosting;
 using FileGuard.Core.Interfaces;
+using FileGuard.Core.Pipeline;
 using FileGuard.Core.Services;
 using FileGuard.Core.Settings;
 using FileGuard.Infrastructure.FileSystem;
 using FileGuard.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace FileGuard.Cli.Composition;
 
@@ -37,6 +39,20 @@ public static class ServiceCollectionExtensions
         // Logic and startup sequence
         services.AddSingleton<ICreateBaselineService, CreateBaselineService>();
         services.AddSingleton<StartupRunner>();
+
+        // Live monitoring: the queues, the workers that read them, and the host service that runs them.
+        // Each of these must be a single shared instance, because they pass work to each other through the queues they hold.
+        services.AddLogging();
+        services.AddSingleton<ReconciliationTrigger>();
+        services.AddSingleton<RawEventQueue>();
+        services.AddSingleton<AnalysisQueue>();
+        services.AddSingleton<RetryPolicy>();
+        services.AddSingleton<ChangeTracker>();
+        services.AddSingleton<EventDispatcher>();
+        services.AddSingleton<FileChangeAnalyzer>();
+        services.AddSingleton<ReconciliationService>();
+        services.AddSingleton<WatcherSource>();
+        services.AddHostedService<FileGuardHostedService>();
 
         return services;
     }

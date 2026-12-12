@@ -1,4 +1,4 @@
-﻿namespace FileGuard.Core.Settings;
+namespace FileGuard.Core.Settings;
 
 /// <summary>
 /// The user's configuration, as written in the "FileGuard" section of appsettings.json.
@@ -17,4 +17,14 @@ public class FileGuardSettings
     /// When it is left empty, %LOCALAPPDATA%\FileGuard is used.
     /// </summary>
     public string BaselineDirectory { get; set; } = "";
+
+    /// <summary>
+    /// The tuning of the live monitoring pipeline: queue size, retries of locked files, watcher restarts.
+    /// </summary>
+    public PipelineSettings Pipeline { get; set; } = new();
+
+    /// <summary>
+    /// The schedule of the periodic scans that catch what the watcher missed.
+    /// </summary>
+    public ReconciliationSettings Reconciliation { get; set; } = new();
 }

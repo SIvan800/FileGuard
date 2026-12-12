@@ -1,4 +1,4 @@
-﻿using FileGuard.Core.Settings;
+using FileGuard.Core.Settings;
 
 namespace FileGuard.UnitTests.Settings;
 
@@ -149,5 +149,70 @@ public class SettingsValidatorTests
         Assert.Contains(errors, e => e.Contains("is empty"));
         Assert.Contains(errors, e => e.Contains("not a full path"));
         Assert.Contains(errors, e => e.Contains("is inside"));
+    }
+
+    [Fact]
+    public void DefaultTimings_AreValid()
+    {
+        Assert.Empty(SettingsValidator.Validate(Settings(@"C:\Test")));
+    }
+
+    [Fact]
+    public void QueueCapacityOfZero_IsAnError()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Pipeline.RawEventQueueCapacity = 0;
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("RawEventQueueCapacity", error);
+    }
+
+    [Fact]
+    public void ZeroReadAttempts_IsAnError()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Pipeline.MaxReadAttempts = 0;
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("MaxReadAttempts", error);
+    }
+
+    [Fact]
+    public void NonPositiveDurations_AreErrors()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Pipeline.RetryDelay = TimeSpan.Zero;
+        settings.Pipeline.WatcherRestartDelay = TimeSpan.FromSeconds(-1);
+        settings.Reconciliation.MetadataScanInterval = TimeSpan.Zero;
+        settings.Reconciliation.MinimumGapBetweenScans = TimeSpan.Zero;
+
+        var errors = SettingsValidator.Validate(settings);
+
+        Assert.Contains(errors, e => e.Contains("Pipeline:RetryDelay"));
+        Assert.Contains(errors, e => e.Contains("Pipeline:WatcherRestartDelay"));
+        Assert.Contains(errors, e => e.Contains("Reconciliation:MetadataScanInterval"));
+        Assert.Contains(errors, e => e.Contains("Reconciliation:MinimumGapBetweenScans"));
+    }
+
+    [Fact]
+    public void MaxRetryDelayShorterThanTheFirstDelay_IsAnError()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Pipeline.RetryDelay = TimeSpan.FromSeconds(10);
+        settings.Pipeline.MaxRetryDelay = TimeSpan.FromSeconds(5);
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("MaxRetryDelay", error);
+    }
+
+    [Fact]
+    public void FullRehashMoreFrequentThanTheCheapScan_IsAnError()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Reconciliation.MetadataScanInterval = TimeSpan.FromMinutes(10);
+        settings.Reconciliation.FullRehashInterval = TimeSpan.FromMinutes(5);
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("FullRehashInterval", error);
     }
 }

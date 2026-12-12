@@ -1,4 +1,4 @@
-﻿namespace FileGuard.Core.Settings;
+namespace FileGuard.Core.Settings;
 
 /// <summary>
 /// The gatekeeper for the user's configuration. It is the first thing StartupRunner runs, before FileGuard touches any directory.
@@ -6,6 +6,7 @@
 /// that each one is a full path, that the directories do not overlap, and that the baseline directory is kept outside them.
 /// It only reads the text of the settings. Whether the directories really exist and can be written to
 /// is checked afterwards by DirectoryPermissionsValidator.
+/// It also checks that the monitoring timings (queue size, retries, scan intervals) are sensible numbers.
 /// It reports every problem at once, so the user can fix the whole file in a single pass.
 /// </summary>
 public static class SettingsValidator
@@ -92,6 +93,52 @@ public static class SettingsValidator
             }
         }
 
+        ValidateTimings(settings, errors);
         return errors;
+    }
+
+    /// <summary>
+    /// The pipeline and scan settings must be positive numbers and durations, and the full rehash must not be
+    /// more frequent than the cheap scan (it would make the cheap scan pointless).
+    /// </summary>
+    private static void ValidateTimings(FileGuardSettings settings, List<string> errors)
+    {
+        var pipeline = settings.Pipeline;
+        var reconciliation = settings.Reconciliation;
+
+        if (pipeline.RawEventQueueCapacity < 1)
+        {
+            errors.Add("Pipeline:RawEventQueueCapacity must be at least 1.");
+        }
+
+        if (pipeline.MaxReadAttempts < 1)
+        {
+            errors.Add("Pipeline:MaxReadAttempts must be at least 1.");
+        }
+
+        RequirePositive(pipeline.RetryDelay, "Pipeline:RetryDelay", errors);
+        RequirePositive(pipeline.MaxRetryDelay, "Pipeline:MaxRetryDelay", errors);
+        RequirePositive(pipeline.WatcherRestartDelay, "Pipeline:WatcherRestartDelay", errors);
+        RequirePositive(reconciliation.MetadataScanInterval, "Reconciliation:MetadataScanInterval", errors);
+        RequirePositive(reconciliation.FullRehashInterval, "Reconciliation:FullRehashInterval", errors);
+        RequirePositive(reconciliation.MinimumGapBetweenScans, "Reconciliation:MinimumGapBetweenScans", errors);
+
+        if (pipeline.MaxRetryDelay < pipeline.RetryDelay)
+        {
+            errors.Add("Pipeline:MaxRetryDelay must not be shorter than Pipeline:RetryDelay.");
+        }
+
+        if (reconciliation.FullRehashInterval < reconciliation.MetadataScanInterval)
+        {
+            errors.Add("Reconciliation:FullRehashInterval must not be shorter than Reconciliation:MetadataScanInterval.");
+        }
+    }
+
+    private static void RequirePositive(TimeSpan value, string name, List<string> errors)
+    {
+        if (value <= TimeSpan.Zero)
+        {
+            errors.Add($"{name} must be longer than zero.");
+        }
     }
 }

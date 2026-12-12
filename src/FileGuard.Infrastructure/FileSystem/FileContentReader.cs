@@ -9,6 +9,9 @@ namespace FileGuard.Infrastructure.FileSystem;
 /// and returns the fingerprint. It opens files in a way that lets other programs keep using them,
 /// so FileGuard never causes a "file in use" error for the user.
 /// Every reading problem (missing, locked, access denied) is turned into a FileReadStatus instead of an exception.
+/// It also guards against reading a file that is being written: the size and modification time are noted before and after the read,
+/// and if they differ the result is Unstable, which makes FileChangeAnalyzer read the file again a little later.
+/// A path that is a directory is reported as such, because file system events do not say which of the two a path is.
 /// </summary>
 public sealed class FileContentReader : IFileContentReader
 {
@@ -23,6 +26,13 @@ public sealed class FileContentReader : IFileContentReader
     {
         try
         {
+            if (Directory.Exists(path))
+            {
+                return FileReadResult.Failure(FileReadStatus.IsDirectory);
+            }
+
+            var before = Stamp(path);
+
             await using var stream = new FileStream(path, new FileStreamOptions
             {
                 Mode = FileMode.Open,
@@ -33,7 +43,14 @@ public sealed class FileContentReader : IFileContentReader
             });
 
             var fingerprint = await ContentFingerprinter.ComputeAsync(stream, cancellationToken);   //calculate hash + entropy
-            return FileReadResult.Success(fingerprint);
+
+            var after = Stamp(path);
+            if (before != after || fingerprint.SizeBytes != before.Length)
+            {
+                return FileReadResult.Failure(FileReadStatus.Unstable);
+            }
+
+            return FileReadResult.Success(fingerprint, after.LastWriteTimeUtc);
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
@@ -51,5 +68,12 @@ public sealed class FileContentReader : IFileContentReader
         {
             return FileReadResult.Failure(FileReadStatus.Failed);
         }
+    }
+
+    // The size and modification time of the file at this moment. Throws FileNotFoundException if the file is gone.
+    private static (long Length, DateTime LastWriteTimeUtc) Stamp(string path)
+    {
+        var info = new FileInfo(path);
+        return (info.Length, info.LastWriteTimeUtc);
     }
 }

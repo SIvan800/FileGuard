@@ -1,12 +1,15 @@
-﻿using FileGuard.Cli.Composition;
+using FileGuard.Cli.Composition;
 using FileGuard.Cli.Hosting;
+using FileGuard.Core.Services;
 using FileGuard.Core.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
-// The entry point of FileGuard. It does three things: read the user's settings, connect the components
-// (see ServiceCollectionExtensions), and hand control to StartupRunner. The returned number is the program's exit code.
+// The entry point of FileGuard. It reads the user's settings, connects the components (see ServiceCollectionExtensions),
+// runs StartupRunner (checks and baseline), and then keeps FileGuard running as the live monitor until the user presses Ctrl+C.
+// The returned number is the program's exit code.
 
 // Load the configuration. appsettings.json is looked up next to the program, so it is found wherever FileGuard is started from.
 HostApplicationBuilder builder;
@@ -35,6 +38,14 @@ if (string.IsNullOrWhiteSpace(settings.BaselineDirectory))
         "FileGuard");
 }
 
+// One line per message on the console, with the time, so the stream of detected changes is easy to read.
+builder.Logging.ClearProviders();
+builder.Logging.AddSimpleConsole(options =>
+{
+    options.SingleLine = true;
+    options.TimestampFormat = "HH:mm:ss ";
+});
+
 builder.Services.AddFileGuard(settings);
 using var host = builder.Build();
 
@@ -50,7 +61,16 @@ var rebaseline = args.Contains("--rebaseline", StringComparer.OrdinalIgnoreCase)
 
 try
 {
-    return await host.Services.GetRequiredService<StartupRunner>().RunAsync(rebaseline, Console.Out, cancellation.Token);
+    var startup = await host.Services.GetRequiredService<StartupRunner>().RunAsync(rebaseline, Console.Out, cancellation.Token);
+    if (startup.ExitCode != StartupRunner.Success)
+    {
+        return startup.ExitCode;
+    }
+
+    // Startup worked: hand the baseline to the tracker and run the live monitor until Ctrl+C.
+    host.Services.GetRequiredService<ChangeTracker>().Load(startup.Baseline!);
+    await host.RunAsync(cancellation.Token);
+    return StartupRunner.Success;
 }
 catch (OperationCanceledException)
 {
