@@ -12,6 +12,90 @@ public class SettingsValidatorTests
     private static FileGuardSettings Settings(params string[] directories) =>
         SettingsWithBaselineDirectory(DefaultBaselineDirectory, directories);
 
+    private static FileGuardSettings WithDetection(Action<DetectionSettings> configure)
+    {
+        var settings = Settings(@"C:\Test");
+        configure(settings.Detection);
+        return settings;
+    }
+
+    [Fact]
+    public void ShippedDetectionDefaults_AreValid_AndTheListsAreEmpty()
+    {
+        var settings = Settings(@"C:\Test");
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+        Assert.Empty(settings.Detection.SuspiciousSuffixes);
+        Assert.Empty(settings.Detection.RansomNotePatterns);
+        Assert.Equal(2.0, settings.Detection.EntropyIncrease.MinimumIncrease);
+        Assert.Equal(1024, settings.Detection.EntropyIncrease.MinimumFileSizeBytes);
+    }
+
+    [Fact]
+    public void WellFormedSuffixesAndPatterns_AreValid()
+    {
+        var settings = WithDetection(d =>
+        {
+            d.SuspiciousSuffixes = [".abc", ".WNCRY", ".a1"];
+            d.RansomNotePatterns = ["*HOW?TO?DECRYPT*", "readme.txt"];
+        });
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(-1.0)]
+    [InlineData(8.5)]
+    [InlineData(double.NaN)]
+    public void EntropyIncreaseOutsideItsScale_IsAnError(double increase)
+    {
+        var settings = WithDetection(d => d.EntropyIncrease.MinimumIncrease = increase);
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("Detection:EntropyIncrease:MinimumIncrease", error);
+    }
+
+    [Theory]
+    [InlineData(8.0)]
+    [InlineData(0.01)]
+    public void EntropyIncreaseAtTheEdgesOfItsScale_IsValid(double increase)
+    {
+        Assert.Empty(SettingsValidator.Validate(WithDetection(d => d.EntropyIncrease.MinimumIncrease = increase)));
+    }
+
+    [Fact]
+    public void MinimumFileSizeBelowOne_IsAnError()
+    {
+        var error = Assert.Single(SettingsValidator.Validate(WithDetection(d => d.EntropyIncrease.MinimumFileSizeBytes = 0)));
+
+        Assert.Contains("Detection:EntropyIncrease:MinimumFileSizeBytes", error);
+    }
+
+    [Theory]
+    [InlineData("locked")]
+    [InlineData(".")]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(".lo cked")]
+    [InlineData(".*")]
+    [InlineData(".a\\b")]
+    [InlineData("*.locked")]
+    public void MalformedSuffix_IsAnError(string suffix)
+    {
+        var error = Assert.Single(SettingsValidator.Validate(WithDetection(d => d.SuspiciousSuffixes = [".good", suffix])));
+
+        Assert.Contains("Detection:SuspiciousSuffixes[1]", error);
+    }
+
+    [Fact]
+    public void BlankRansomNotePattern_IsAnError()
+    {
+        var error = Assert.Single(SettingsValidator.Validate(WithDetection(d => d.RansomNotePatterns = ["*DECRYPT*", " "])));
+
+        Assert.Contains("Detection:RansomNotePatterns[1]", error);
+    }
+
     [Fact]
     public void OneValidDirectory_HasNoErrors()
     {

@@ -49,12 +49,12 @@ public sealed class CreateBaselineService(
 
     private static BaselineEntry ToEntry(FileMetadata file, FileReadResult result)
     {
-        var extension = Path.GetExtension(file.Path).ToLowerInvariant();
+        var suffix = Path.GetExtension(file.Path).ToLowerInvariant(); // .NET calls the suffix "extension"
         var fingerprint = result.Fingerprint;
 
         return new BaselineEntry(
             file.Path,
-            extension,
+            suffix,
             fingerprint?.SizeBytes ?? file.SizeBytes,
             file.LastWriteTimeUtc,
             result.Status,

@@ -32,4 +32,9 @@ public class FileGuardSettings
     /// The time windows and limits of the file activity monitor, which watches for an abnormal rate of file activity.
     /// </summary>
     public FileActivitySettings FileActivity { get; set; } = new();
+
+    /// <summary>
+    /// The tuning of the file-characteristics detectors: the entropy increase, the suspicious suffixes and the ransom-note name patterns.
+    /// </summary>
+    public DetectionSettings Detection { get; set; } = new();
 }

@@ -58,6 +58,85 @@ public class JsonBaselineStoreTests
         Assert.True(File.Exists(store.Location));
     }
 
+    // A baseline.json exactly as the Week 3 version of FileGuard wrote it (captured from a real run; only the paths were shortened).
+    // The suffix was then still called "extension", and that name must keep working so existing baselines load.
+    private const string BaselineWrittenByWeek3 = """
+        {
+          "schemaVersion": 1,
+          "createdUtc": "2026-12-15T20:08:00.7520496Z",
+          "monitoredDirectories": [ "C:\\Docs" ],
+          "entries": [
+            {
+              "path": "C:\\Docs\\README",
+              "extension": "",
+              "sizeBytes": 8,
+              "lastWriteTimeUtc": "2026-12-15T20:08:00.3868344Z",
+              "readStatus": "Success",
+              "sha256": "fedde6b9be8a6404848f2c8f015b5c3adf44a8e645fd39d34e8da7a25f900a0b",
+              "entropy": 2.75
+            },
+            {
+              "path": "C:\\Docs\\report.docx",
+              "extension": ".docx",
+              "sizeBytes": 14,
+              "lastWriteTimeUtc": "2026-12-15T20:08:00.3846164Z",
+              "readStatus": "Success",
+              "sha256": "48743f7250ba560ed8bb892338a1701b3427d18d63f40a6b5275a163e3e68fd3",
+              "entropy": 3.2359263506290326
+            }
+          ],
+          "unreadableDirectories": []
+        }
+        """;
+
+    [Fact]
+    public async Task BaselineWrittenByAnEarlierVersion_StillLoads_WithItsSuffixes()
+    {
+        using var temp = new TempDirectory();
+        var baselineDirectory = temp.CreateDirectory("baseline");
+        await File.WriteAllTextAsync(Path.Combine(baselineDirectory, "baseline.json"), BaselineWrittenByWeek3);
+
+        var loaded = await new JsonBaselineStore(baselineDirectory).LoadAsync();
+
+        Assert.NotNull(loaded);
+        Assert.Equal(2, loaded.Entries.Count);
+        Assert.Equal("", loaded.Entries[0].Suffix);
+        Assert.Equal(".docx", loaded.Entries[1].Suffix);
+        Assert.Equal(3.2359263506290326, loaded.Entries[1].Entropy);
+    }
+
+    [Fact]
+    public async Task SavedFile_StillStoresTheSuffixUnderTheNameExtension()
+    {
+        using var temp = new TempDirectory();
+        var store = new JsonBaselineStore(temp.Combine("baseline"));
+
+        await store.SaveAsync(SampleBaseline());
+
+        var json = await File.ReadAllTextAsync(store.Location);
+        Assert.Contains("\"extension\": \".docx\"", json);
+        Assert.DoesNotContain("\"suffix\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"Extension\"", json); // the name is lowercase, as before, and not changed by the rename in the code
+    }
+
+    [Fact]
+    public async Task SavedFile_HasExactlyTheFieldsOfTheEarlierFormat()
+    {
+        using var temp = new TempDirectory();
+        var store = new JsonBaselineStore(temp.Combine("baseline"));
+        await store.SaveAsync(SampleBaseline());
+
+        using var saved = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(store.Location));
+        using var earlier = System.Text.Json.JsonDocument.Parse(BaselineWrittenByWeek3);
+
+        static string[] Names(System.Text.Json.JsonElement element) => [.. element.EnumerateObject().Select(p => p.Name)];
+
+        Assert.Equal(Names(earlier.RootElement), Names(saved.RootElement));
+        Assert.Equal(
+            Names(earlier.RootElement.GetProperty("entries")[0]),
+            Names(saved.RootElement.GetProperty("entries")[0]));
+    }
+
     [Fact]
     public async Task SavedFile_IsReadableJson_WithTheVersionAndTextualStatuses()
     {
