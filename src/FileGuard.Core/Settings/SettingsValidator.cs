@@ -6,7 +6,7 @@ namespace FileGuard.Core.Settings;
 /// that each one is a full path, that the directories do not overlap, and that the baseline directory is kept outside them.
 /// It only reads the text of the settings. Whether the directories really exist and can be written to
 /// is checked afterwards by DirectoryPermissionsValidator.
-/// It also checks that the monitoring timings (queue size, retries, scan intervals) and the file activity windows are sensible numbers.
+/// It also checks that the monitoring timings (queue size, retries, scan intervals), the file activity windows and the detection settings are sensible.
 /// It reports every problem at once, so the user can fix the whole file in a single pass.
 /// </summary>
 public static class SettingsValidator
@@ -95,7 +95,48 @@ public static class SettingsValidator
 
         ValidateTimings(settings, errors);
         ValidateFileActivity(settings.FileActivity, errors);
+        ValidateDetection(settings.Detection, errors);
         return errors;
+    }
+
+    /// <summary>
+    /// The entropy numbers must be inside their scales, each suspicious suffix must look like a suffix (a dot and at least one character,
+    /// no spaces or path separators), and each ransom-note pattern must not be blank.
+    /// </summary>
+    private static void ValidateDetection(DetectionSettings detection, List<string> errors)
+    {
+        var entropy = detection.EntropyIncrease;
+
+        if (double.IsNaN(entropy.MinimumIncrease) || entropy.MinimumIncrease <= 0 || entropy.MinimumIncrease > 8)
+        {
+            errors.Add("Detection:EntropyIncrease:MinimumIncrease must be more than 0 and at most 8 (entropy is measured in bits per byte, from 0 to 8).");
+        }
+
+        if (entropy.MinimumFileSizeBytes < 1)
+        {
+            errors.Add("Detection:EntropyIncrease:MinimumFileSizeBytes must be at least 1.");
+        }
+
+        for (var i = 0; i < detection.SuspiciousSuffixes.Count; i++)
+        {
+            var suffix = detection.SuspiciousSuffixes[i];
+
+            if (string.IsNullOrWhiteSpace(suffix)
+                || suffix.Length < 2
+                || suffix[0] != '.'
+                || suffix.Any(c => char.IsWhiteSpace(c) || c is '\\' or '/' or '*' or '?'))
+            {
+                errors.Add($"Detection:SuspiciousSuffixes[{i}] ('{suffix}') must start with a dot, have at least one character after it, and contain no spaces, path separators or wildcards (for example \".abc\").");
+            }
+        }
+
+        for (var i = 0; i < detection.RansomNotePatterns.Count; i++)
+        {
+            if (string.IsNullOrWhiteSpace(detection.RansomNotePatterns[i]))
+            {
+                errors.Add($"Detection:RansomNotePatterns[{i}] is empty.");
+            }
+        }
     }
 
     /// <summary>

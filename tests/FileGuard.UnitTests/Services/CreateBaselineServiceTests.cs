@@ -27,7 +27,7 @@ public class CreateBaselineServiceTests
         _enumerator.Result = new FileScanResult(files, []);
 
     [Fact]
-    public async Task ReadableFile_GetsItsHashEntropyAndExtension()
+    public async Task ReadableFile_GetsItsHashEntropyAndSuffix()
     {
         Scan(File(@"C:\Docs\Report.docx", size: 90));
         _reader.Returns(@"C:\Docs\Report.docx", Read("abc123", size: 120, entropy: 7.5));
@@ -36,7 +36,7 @@ public class CreateBaselineServiceTests
 
         var entry = Assert.Single(baseline.Entries);
         Assert.Equal(@"C:\Docs\Report.docx", entry.Path);
-        Assert.Equal(".docx", entry.Extension);
+        Assert.Equal(".docx", entry.Suffix);
         Assert.Equal(FileReadStatus.Success, entry.ReadStatus);
         Assert.Equal("abc123", entry.Sha256);
         Assert.Equal(7.5, entry.Entropy);
@@ -49,14 +49,14 @@ public class CreateBaselineServiceTests
     [InlineData(@"C:\Docs\archive.tar.gz", ".gz")]
     [InlineData(@"C:\Docs\README", "")]
     [InlineData(@"C:\Docs\.gitignore", ".gitignore")]
-    public async Task Extension_IsLowercaseWithADot_OrEmpty(string path, string expected)
+    public async Task Suffix_IsLowercaseWithADot_OrEmpty(string path, string expected)
     {
         Scan(File(path));
         _reader.Returns(path, Read("h"));
 
         var baseline = await _service.CreateAsync([@"C:\Docs"]);
 
-        Assert.Equal(expected, Assert.Single(baseline.Entries).Extension);
+        Assert.Equal(expected, Assert.Single(baseline.Entries).Suffix);
     }
 
     [Theory]
@@ -75,7 +75,7 @@ public class CreateBaselineServiceTests
         Assert.Null(entry.Sha256);
         Assert.Null(entry.Entropy);
         Assert.Equal(777, entry.SizeBytes); // falls back to the size from the listing
-        Assert.Equal(".db", entry.Extension);
+        Assert.Equal(".db", entry.Suffix);
     }
 
     [Fact]

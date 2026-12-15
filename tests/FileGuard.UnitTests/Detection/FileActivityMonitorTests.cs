@@ -86,7 +86,7 @@ public class FileActivityMonitorTests
     [Fact]
     public void ScenarioD_ExtractingTwoHundredPhotos_RaisesBothWindowSignals()
     {
-        // The rate alone cannot tell this from an attack; the other evidence (no baseline entry, no suspicious extension) has to.
+        // The rate alone cannot tell this from an attack; the other evidence (no baseline entry, no suspicious suffix) has to.
         var events = Enumerable.Range(0, 200).SelectMany(i => new[]
         {
             Event(Created, $@"C:\Pictures\img{i}.jpg", i * 0.04),

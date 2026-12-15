@@ -257,6 +257,70 @@ public sealed class MonitoringTests : IAsyncDisposable
         await Eventually.TrueAsync(() => _log.Contains("Warning: File activity:") && _log.Contains("(limit 6)"), "a file activity warning");
     }
 
+    private static string Document(int size)
+    {
+        var text = new System.Text.StringBuilder();
+        while (text.Length < size)
+        {
+            text.Append("The quarterly report shows that revenue grew in every region while costs stayed flat. ");
+        }
+
+        return text.ToString(0, size);
+    }
+
+    [Fact]
+    public async Task DocumentOverwrittenWithRandomBytes_RaisesAnEntropyWarning()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", Document(20_000));
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        await File.WriteAllBytesAsync(file, System.Security.Cryptography.RandomNumberGenerator.GetBytes(20_000));
+
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {file}"), "an entropy warning for the file");
+    }
+
+    [Fact]
+    public async Task OrdinaryEditToADocument_RaisesNoDetectorWarning()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", Document(20_000));
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        await File.WriteAllTextAsync(file, Document(20_500));
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "the edit to be reported");
+
+        await Eventually.StaysFalseAsync(
+            () => _log.Contains("Entropy increase:") || _log.Contains("Suspicious suffix:") || _log.Contains("Ransom-note"),
+            TimeSpan.FromSeconds(1), "an ordinary edit is not evidence of anything");
+    }
+
+    [Fact]
+    public async Task EncryptedAndRenamedFile_RaisesEntropyAndSuffixWarnings_AndTheNoteRaisesANoteWarning()
+    {
+        var oldPath = _temp.CreateFile(@"monitored\budget.txt", Document(20_000));
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        settings.Detection.SuspiciousSuffixes = [".locked"];
+        settings.Detection.RansomNotePatterns = ["*HOW?TO?DECRYPT*"];
+        var startup = await TakeBaselineAsync(settings);
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        // What ransomware does: encrypt the content, rename the file, leave a note.
+        // Each step waits for its report, so the analyzer always sees the file where the event says it is.
+        await File.WriteAllBytesAsync(oldPath, System.Security.Cryptography.RandomNumberGenerator.GetBytes(20_000));
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {oldPath}"), "an entropy warning for the encrypted file");
+
+        var newPath = _temp.Combine(@"monitored\budget.txt.locked");
+        File.Move(oldPath, newPath);
+        await Eventually.TrueAsync(() => _log.Contains("Warning: Suspicious suffix:") && _log.Contains(newPath), "a suffix warning for the renamed file");
+
+        var note = _temp.CreateFile(@"monitored\HOW_TO_DECRYPT.txt", "pay us");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Ransom-note-like file name: {note}"), "a ransom note warning");
+    }
+
     [Fact]
     public async Task OrdinaryActivity_RaisesNoFileActivityWarning()
     {

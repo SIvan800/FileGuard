@@ -1,3 +1,4 @@
+using System.Globalization;
 using FileGuard.Core.Interfaces;
 using FileGuard.Core.Models;
 using FileGuard.Core.Services;
@@ -13,12 +14,15 @@ namespace FileGuard.Core.Pipeline;
 /// (RetryPolicy decides how long and how often) without holding up the other files, and a path that turns out to be a directory
 /// that was renamed or removed makes it request a scan, because the watcher does not report the files inside.
 /// There is exactly one analyzer on purpose, so two analyses of the same path can never race each other.
-/// For now a verified change is written to the console log; the detectors of the coming weeks will examine it from here.
+/// A verified change is written to the console log and then handed to every registered detector (IFileChangeDetector), which examine it and
+/// return signals: evidence such as "the entropy rose sharply". The analyzer only logs each signal as a warning; it does not decide whether an attack
+/// is happening (that is the job of the risk score of a later week). A detector that fails is logged and skipped, so it cannot hide what the others found.
 /// </summary>
 public sealed class FileChangeAnalyzer(
     AnalysisQueue queue,
     IFileContentReader reader,
     ChangeTracker tracker,
+    IEnumerable<IFileChangeDetector> detectors,
     RetryPolicy retryPolicy,
     ReconciliationTrigger trigger,
     TimeProvider timeProvider,
@@ -88,6 +92,7 @@ public sealed class FileChangeAnalyzer(
                 if (change is not null)
                 {
                     logger.LogInformation("{Description}", Describe(change));
+                    ReportSignals(change);
                 }
             }
             catch (OperationCanceledException)
@@ -97,6 +102,27 @@ public sealed class FileChangeAnalyzer(
             catch (Exception ex)
             {
                 logger.LogError(ex, "Analysing a file failed; the next scan will look at it again.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs every detector on the change and logs what they found as warnings. A failing detector is logged and the others still run.
+    /// </summary>
+    private void ReportSignals(FileChange change)
+    {
+        foreach (var detector in detectors)
+        {
+            try
+            {
+                foreach (var signal in detector.Inspect(change))
+                {
+                    logger.LogWarning("{Description}", Describe(signal));
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "The detector {Detector} failed on {Path}.", detector.GetType().Name, change.Path);
             }
         }
     }
@@ -122,4 +148,30 @@ public sealed class FileChangeAnalyzer(
         ChangeType.Renamed => $"Renamed: {change.OldPath} -> {change.Path}",
         _ => $"{change.Type}: {change.Path}",
     };
+
+    private static string Describe(DetectionSignal signal) => signal switch
+    {
+        EntropyIncreaseSignal s => string.Create(CultureInfo.InvariantCulture,
+            $"Entropy increase: {s.Path} ({s.BaselineEntropy:F2} -> {s.CurrentEntropy:F2} bits per byte, +{s.Increase:F2})"),
+        SuspiciousSuffixSignal s => $"Suspicious suffix: {s.Path} ({DescribeSuffix(s)})",
+        RansomNoteSignal s => $"Ransom-note-like file name: {s.Path} (matches '{s.Pattern}')",
+        _ => $"{signal.GetType().Name}: {signal.Path}",
+    };
+
+    private static string DescribeSuffix(SuspiciousSuffixSignal signal)
+    {
+        var descriptions = new List<string>();
+
+        if (signal.MatchedRules.HasFlag(SuffixRules.OnSuspiciousList))
+        {
+            descriptions.Add($"{signal.Suffix} is on the suspicious list");
+        }
+
+        if (signal.MatchedRules.HasFlag(SuffixRules.ChangedOnRename))
+        {
+            descriptions.Add($"changed from '{signal.OldSuffix}' to '{signal.Suffix}' by a rename");
+        }
+
+        return string.Join("; ", descriptions);
+    }
 }

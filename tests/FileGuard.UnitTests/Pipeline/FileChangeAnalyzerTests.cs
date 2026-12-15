@@ -1,3 +1,4 @@
+using FileGuard.Core.Interfaces;
 using FileGuard.Core.Models;
 using FileGuard.Core.Pipeline;
 using FileGuard.Core.Services;
@@ -17,6 +18,7 @@ public class FileChangeAnalyzerTests
     private readonly ChangeTracker _tracker = new();
     private readonly ReconciliationTrigger _trigger = new();
     private readonly ListLogger<FileChangeAnalyzer> _logger = new();
+    private readonly List<IFileChangeDetector> _detectors = [];
     private readonly AnalysisQueue _queue;
     private readonly FileChangeAnalyzer _analyzer;
 
@@ -29,7 +31,7 @@ public class FileChangeAnalyzerTests
 
         _queue = new AnalysisQueue(_time);
         _tracker.Load(BaselineOf(Entry(Doc, "AAA")));
-        _analyzer = new FileChangeAnalyzer(_queue, _reader, _tracker, new RetryPolicy(settings), _trigger, _time, _logger);
+        _analyzer = new FileChangeAnalyzer(_queue, _reader, _tracker, _detectors, new RetryPolicy(settings), _trigger, _time, _logger);
     }
 
     private static AnalysisRequest Request(string path = Doc, string? oldPath = null, int attempt = 0) =>
@@ -205,7 +207,7 @@ public class FileChangeAnalyzerTests
     public async Task RunningLoop_ContinuesAfterAnUnexpectedError()
     {
         var throwing = new ThrowingReader(Doc);
-        var analyzer = new FileChangeAnalyzer(_queue, throwing, _tracker, new RetryPolicy(new FileGuardSettings()), _trigger, _time, _logger);
+        var analyzer = new FileChangeAnalyzer(_queue, throwing, _tracker, _detectors, new RetryPolicy(new FileGuardSettings()), _trigger, _time, _logger);
         using var cancellation = new CancellationTokenSource();
         var running = analyzer.RunAsync(cancellation.Token);
 
@@ -216,6 +218,101 @@ public class FileChangeAnalyzerTests
 
         await cancellation.CancelAsync();
         await running.WaitAsync(Wait.Limit);
+    }
+
+    [Fact]
+    public async Task EveryChange_CarriesTheOriginalApprovedBaseline_NotTheLastVersion()
+    {
+        // The detectors compare with the approved snapshot, so the baseline inside a change must not move as changes are reported.
+        var approved = Entry(Doc, "AAA");
+        _reader.Returns(Doc, Ok("BBB"), Ok("CCC"));
+
+        var first = await _analyzer.ProcessAsync(Request());
+        var second = await _analyzer.ProcessAsync(Request());
+
+        Assert.Equal(approved, first!.Baseline);
+        Assert.Equal(approved, second!.Baseline);
+    }
+
+    [Fact]
+    public async Task DetectorSignals_AreLoggedAsWarnings_AfterTheChange()
+    {
+        _detectors.Add(new FixedDetector(change => [new RansomNoteSignal(change.Path, change.DetectedAt, "*NOTE*")]));
+        _detectors.Add(new FixedDetector(change => [new EntropyIncreaseSignal(change.Path, change.DetectedAt, 4.0, 7.9)]));
+        _detectors.Add(new FixedDetector(change => [new SuspiciousSuffixSignal(change.Path, change.DetectedAt, ".locked", ".docx", SuffixRules.OnSuspiciousList | SuffixRules.ChangedOnRename)]));
+        _reader.Returns(Doc, Ok("BBB"));
+
+        await RunUntilAsync(() => _logger.Messages.Count(m => m.StartsWith("Warning")) >= 3);
+
+        Assert.Contains($"Information: Modified: {Doc}", _logger.Messages);
+        Assert.Contains($"Warning: Ransom-note-like file name: {Doc} (matches '*NOTE*')", _logger.Messages);
+        Assert.Contains($"Warning: Entropy increase: {Doc} (4.00 -> 7.90 bits per byte, +3.90)", _logger.Messages);
+        Assert.Contains(_logger.Messages, m => m.StartsWith("Warning: Suspicious suffix:") && m.Contains("is on the suspicious list") && m.Contains("changed from '.docx' to '.locked'"));
+    }
+
+    [Fact]
+    public async Task ChangeWithoutSignals_LogsOnlyTheChange()
+    {
+        _detectors.Add(new FixedDetector(_ => []));
+        _reader.Returns(Doc, Ok("BBB"));
+
+        await RunUntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Information: Modified")));
+
+        Assert.DoesNotContain(_logger.Messages, m => m.StartsWith("Warning"));
+    }
+
+    [Fact]
+    public async Task DetectorThatFails_IsLogged_AndTheOtherDetectorsStillRun()
+    {
+        _detectors.Add(new FixedDetector(_ => throw new InvalidOperationException("boom")));
+        _detectors.Add(new FixedDetector(change => [new RansomNoteSignal(change.Path, change.DetectedAt, "*NOTE*")]));
+        _reader.Returns(Doc, Ok("BBB"));
+
+        await RunUntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Warning: Ransom-note-like")));
+
+        Assert.Contains(_logger.Messages, m => m.StartsWith("Error") && m.Contains(nameof(FixedDetector)) && m.Contains(Doc));
+    }
+
+    [Fact]
+    public async Task DetectorsAreNotAskedAboutAnUnchangedFile()
+    {
+        var detector = new FixedDetector(_ => []);
+        _detectors.Add(detector);
+        _reader.Returns(Doc, Ok("AAA"), Ok("BBB"));
+
+        await RunUntilAsync(() => detector.InspectCount >= 1 && _logger.Messages.Any(m => m.StartsWith("Information: Modified")), enqueueTwice: true);
+
+        Assert.Equal(1, detector.InspectCount);
+    }
+
+    private async Task RunUntilAsync(Func<bool> done, bool enqueueTwice = false)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var running = _analyzer.RunAsync(cancellation.Token);
+
+        _queue.Enqueue(Request());
+        if (enqueueTwice)
+        {
+            await Task.Delay(100);
+            _queue.Enqueue(Request());
+        }
+
+        await Wait.UntilAsync(done);
+        await cancellation.CancelAsync();
+        await running.WaitAsync(Wait.Limit);
+    }
+
+    private sealed class FixedDetector(Func<FileChange, IReadOnlyList<DetectionSignal>> inspect) : IFileChangeDetector
+    {
+        private int _inspectCount;
+
+        public int InspectCount => Volatile.Read(ref _inspectCount);
+
+        public IReadOnlyList<DetectionSignal> Inspect(FileChange change)
+        {
+            Interlocked.Increment(ref _inspectCount);
+            return inspect(change);
+        }
     }
 
     private sealed class ThrowingReader(string failingPath) : FileGuard.Core.Interfaces.IFileContentReader

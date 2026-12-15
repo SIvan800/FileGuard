@@ -1,4 +1,6 @@
 using System.Text;
+using FileGuard.Core.Detection;
+using FileGuard.Core.Models;
 using FileGuard.Core.Settings;
 using Microsoft.Extensions.Configuration;
 
@@ -57,6 +59,111 @@ public class SettingsBindingTests
 
         Assert.Equal(2, settings.FileActivity.EffectiveRules.Count);
     }
+
+    [Fact]
+    public void DetectionSettingsInTheFile_AreBound()
+    {
+        var settings = Bind("""
+            { "FileGuard": { "Detection": {
+                "EntropyIncrease": { "MinimumIncrease": 1.5, "MinimumFileSizeBytes": 4096 },
+                "SuspiciousSuffixes": [ ".abc", ".xyz" ],
+                "RansomNotePatterns": [ "*NOTE*" ] } } }
+            """);
+
+        Assert.Equal(1.5, settings.Detection.EntropyIncrease.MinimumIncrease);
+        Assert.Equal(4096, settings.Detection.EntropyIncrease.MinimumFileSizeBytes);
+        Assert.Equal([".abc", ".xyz"], settings.Detection.SuspiciousSuffixes);
+        Assert.Equal(["*NOTE*"], settings.Detection.RansomNotePatterns);
+    }
+
+    [Fact]
+    public void WithoutADetectionSection_ThePlaceholdersAreUsed_AndTheListsAreEmpty()
+    {
+        var settings = Bind("""{ "FileGuard": { "MonitoredDirectories": [] } }""");
+
+        Assert.Equal(2.0, settings.Detection.EntropyIncrease.MinimumIncrease);
+        Assert.Equal(1024, settings.Detection.EntropyIncrease.MinimumFileSizeBytes);
+        Assert.Empty(settings.Detection.SuspiciousSuffixes);
+        Assert.Empty(settings.Detection.RansomNotePatterns);
+    }
+
+    // The lists that were reviewed and approved. The shipped appsettings.json must contain exactly these, no more and no fewer.
+    private static readonly string[] ApprovedSuffixes =
+    [
+        ".wncry", ".wcry", ".locky", ".aesir", ".cerber", ".cerber2", ".ryk", ".rcrypted", ".djvu", ".gdcb", ".krab", ".dharma",
+        ".akira", ".powerranges", ".basta", ".bianlian", ".rhysida", ".marlock01", ".matlock20", ".helpmeencedfiles", ".VforVendetta",
+    ];
+
+    private static readonly string[] ApprovedNotePatterns =
+    [
+        "*HOW?TO?DECRYPT*", "*HOW?TO?RECOVER*", "*RESTORE?YOUR?FILES*", "*RESTORE?MY?FILES*", "*YOUR?FILES?ARE?ENCRYPTED*",
+        "@Please_Read_Me@.txt", "RyukReadMe.*", "C??pReadMe.txt",
+    ];
+
+    [Fact]
+    public void ShippedAppSettings_HaveThePlaceholderEntropyValues_AndExactlyTheApprovedLists()
+    {
+        var settings = Bind(ShippedAppSettings());
+
+        Assert.Equal(2.0, settings.Detection.EntropyIncrease.MinimumIncrease);
+        Assert.Equal(1024, settings.Detection.EntropyIncrease.MinimumFileSizeBytes);
+        Assert.Equal(ApprovedSuffixes, settings.Detection.SuspiciousSuffixes);
+        Assert.Equal(ApprovedNotePatterns, settings.Detection.RansomNotePatterns);
+    }
+
+    [Theory]
+    [InlineData(@"C:\Docs\report.docx.wncry", true)]
+    [InlineData(@"C:\Docs\photo.WCRY", true)]
+    [InlineData(@"C:\Docs\a.vforvendetta", true)]
+    [InlineData(@"C:\Docs\a.cerber2", true)]
+    [InlineData(@"C:\Docs\a.locked", false)] // generic suffixes are deliberately not on the list
+    [InlineData(@"C:\Docs\a.enc", false)]
+    [InlineData(@"C:\Docs\a.encrypted", false)]
+    [InlineData(@"C:\Docs\a.sage", false)] // used by other software
+    [InlineData(@"C:\Docs\report.docx", false)]
+    [InlineData(@"C:\Docs\archive.zip", false)]
+    public void ShippedSuffixList_ReportsFamilySuffixes_AndNotGenericOnes(string path, bool reported)
+    {
+        var detector = new SuffixDetector(Bind(ShippedAppSettings()).Detection);
+
+        var signals = detector.Inspect(NewFile(path));
+
+        Assert.Equal(reported, signals.Count == 1);
+    }
+
+    [Theory]
+    [InlineData("HOW_TO_DECRYPT.txt", true)]
+    [InlineData("how to decrypt your files.html", true)]
+    [InlineData("HOW_TO_RECOVER_DATA.html", true)]
+    [InlineData("How To Restore Your Files.txt", true)]
+    [InlineData("!!!-Restore-My-Files-!!!.txt", true)]
+    [InlineData("README_YOUR_FILES_ARE_ENCRYPTED.txt", true)]
+    [InlineData("@Please_Read_Me@.txt", true)]
+    [InlineData("RyukReadMe.txt", true)]
+    [InlineData("RyukReadMe.html", true)]
+    [InlineData("ClopReadMe.txt", true)]
+    [InlineData("Cl0pReadMe.txt", true)]
+    [InlineData("CIopReadMe.txt", true)]
+    [InlineData("readme.txt", false)]
+    [InlineData("README.txt", false)]
+    [InlineData("how_to_install.txt", false)]
+    [InlineData("how_to_cook.txt", false)]
+    [InlineData("restore_points.log", false)]
+    [InlineData("Please read me.txt", false)]
+    [InlineData("Your_Files_Backup.zip", false)]
+    [InlineData("Decryption_Guide.pdf", false)]
+    [InlineData("ReadMe.txt", false)]
+    public void ShippedNotePatterns_ReportKnownNoteNames_AndNotOrdinaryOnes(string fileName, bool reported)
+    {
+        var detector = new RansomNoteDetector(Bind(ShippedAppSettings()).Detection);
+
+        var signals = detector.Inspect(NewFile(Path.Combine(@"C:\Docs", fileName)));
+
+        Assert.Equal(reported, signals.Count == 1);
+    }
+
+    private static FileChange NewFile(string path) =>
+        new(ChangeType.Created, path, null, DateTimeOffset.UnixEpoch, new FileFingerprint("00", 100, 4.0), null);
 
     [Fact]
     public void ShippedAppSettings_LoadAndAreValid_ApartFromTheDirectoriesTheUserMustFillIn()

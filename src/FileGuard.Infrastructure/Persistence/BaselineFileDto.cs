@@ -1,4 +1,5 @@
-﻿using FileGuard.Core.Models;
+﻿using System.Text.Json.Serialization;
+using FileGuard.Core.Models;
 
 namespace FileGuard.Infrastructure.Persistence;
 
@@ -31,7 +32,7 @@ public class BaselineFileDto
         Entries = [.. baseline.Entries.Select(e => new BaselineEntryDto
         {
             Path = e.Path,
-            Extension = e.Extension,
+            Suffix = e.Suffix,
             SizeBytes = e.SizeBytes,
             LastWriteTimeUtc = e.LastWriteTimeUtc,
             ReadStatus = e.ReadStatus,
@@ -50,7 +51,7 @@ public class BaselineFileDto
         [.. MonitoredDirectories ?? []],
         [.. (Entries ?? []).Select(e => new BaselineEntry(
             e.Path ?? "",
-            e.Extension ?? "",
+            e.Suffix ?? "",
             e.SizeBytes,
             e.LastWriteTimeUtc,
             e.ReadStatus,
@@ -66,7 +67,13 @@ public class BaselineEntryDto
 {
     public string Path { get; set; } = "";
 
-    public string Extension { get; set; } = "";
+    /// <summary>
+    /// The file's suffix. In the file it is still stored under its original name, "extension" (the store writes names in camelCase),
+    /// so baselines saved by earlier versions keep loading and the format does not change. The name is written out here because
+    /// JsonPropertyName replaces the store's naming rule: it must be exactly the lowercase name that is on disk.
+    /// </summary>
+    [JsonPropertyName("extension")]
+    public string Suffix { get; set; } = "";
 
     public long SizeBytes { get; set; }
 

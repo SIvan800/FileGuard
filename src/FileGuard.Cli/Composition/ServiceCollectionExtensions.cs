@@ -50,6 +50,13 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<RetryPolicy>();
         services.AddSingleton<ChangeTracker>();
         services.AddSingleton<FileActivityMonitor>();
+
+        // The detectors of file characteristics. The analyzer runs all of them on every verified change;
+        // adding a detector is one more line here.
+        services.AddSingleton(settings.Detection);
+        services.AddSingleton<IFileChangeDetector, EntropyIncreaseDetector>();
+        services.AddSingleton<IFileChangeDetector, SuffixDetector>();
+        services.AddSingleton<IFileChangeDetector, RansomNoteDetector>();
         services.AddSingleton<EventDispatcher>();
         services.AddSingleton<FileChangeAnalyzer>();
         services.AddSingleton<ReconciliationService>();

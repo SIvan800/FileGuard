@@ -13,11 +13,11 @@ namespace FileGuard.Cli.Ui;
 public static class BaselineSummary
 {
     private const int MaxListedProblems = 20;
-    private const int TopExtensions = 10;
+    private const int TopSuffixes = 10;
     private const int TopEntropyFiles = 3;
 
     /// <summary>
-    /// Writes the whole summary: the totals, the most common extensions, the files with the highest entropy,
+    /// Writes the whole summary: the totals, the most common suffixes, the files with the highest entropy,
     /// and the files and directories that could not be read.
     /// </summary>
     public static void Write(Baseline baseline, string location, TextWriter output)
@@ -44,7 +44,7 @@ public static class BaselineSummary
         output.WriteLine($"Unreadable files   : {unreadable.Count}");
         output.WriteLine($"Unreadable directories : {baseline.UnreadableDirectories.Count}");
 
-        WriteExtensions(entries, output);
+        WriteSuffixes(entries, output);
         WriteHighestEntropy(fingerprinted, output);
 
         if (unreadable.Count > 0)
@@ -76,7 +76,7 @@ public static class BaselineSummary
     /// Shows which types of files the monitored directories contain, which gives the user a quick check
     /// that the baseline covers what they expect.
     /// </summary>
-    private static void WriteExtensions(IReadOnlyList<BaselineEntry> entries, TextWriter output)
+    private static void WriteSuffixes(IReadOnlyList<BaselineEntry> entries, TextWriter output)
     {
         if (entries.Count == 0)
         {
@@ -84,14 +84,14 @@ public static class BaselineSummary
         }
 
         var groups = entries
-            .GroupBy(e => e.Extension.Length == 0 ? "(none)" : e.Extension)
+            .GroupBy(e => e.Suffix.Length == 0 ? "(none)" : e.Suffix)
             .OrderByDescending(g => g.Count())
             .ThenBy(g => g.Key, StringComparer.Ordinal)
             .ToList();
 
         output.WriteLine();
-        output.WriteLine("Most common extensions:");
-        foreach (var group in groups.Take(TopExtensions))
+        output.WriteLine("Most common suffixes:");
+        foreach (var group in groups.Take(TopSuffixes))
         {
             output.WriteLine($"  {group.Key}: {group.Count()}");
         }
