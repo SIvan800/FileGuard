@@ -117,9 +117,9 @@ public sealed class FileChangeAnalyzer(
         queue.ScheduleRetry(request with { Attempt = attemptsMade }, delay.Value);
     }
 
-    private static string Describe(FileChange change) => change.Kind switch
+    private static string Describe(FileChange change) => change.Type switch
     {
-        ChangeKind.Renamed => $"Renamed: {change.OldPath} -> {change.Path}",
-        _ => $"{change.Kind}: {change.Path}",
+        ChangeType.Renamed => $"Renamed: {change.OldPath} -> {change.Path}",
+        _ => $"{change.Type}: {change.Path}",
     };
 }

@@ -7,7 +7,7 @@ namespace FileGuard.UnitTests.Pipeline;
 public class RawEventQueueTests
 {
     private static FileSystemEvent Event(string path) =>
-        new(FileSystemEventKind.Changed, path, null, DateTimeOffset.UnixEpoch);
+        new(FileSystemEventType.Changed, path, null, DateTimeOffset.UnixEpoch);
 
     private static RawEventQueue QueueWithCapacity(int capacity, ReconciliationTrigger trigger) =>
         new(new FileGuardSettings { Pipeline = new PipelineSettings { RawEventQueueCapacity = capacity } }, trigger);

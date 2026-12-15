@@ -6,7 +6,7 @@ namespace FileGuard.Core.Settings;
 /// that each one is a full path, that the directories do not overlap, and that the baseline directory is kept outside them.
 /// It only reads the text of the settings. Whether the directories really exist and can be written to
 /// is checked afterwards by DirectoryPermissionsValidator.
-/// It also checks that the monitoring timings (queue size, retries, scan intervals) are sensible numbers.
+/// It also checks that the monitoring timings (queue size, retries, scan intervals) and the file activity windows are sensible numbers.
 /// It reports every problem at once, so the user can fix the whole file in a single pass.
 /// </summary>
 public static class SettingsValidator
@@ -94,7 +94,31 @@ public static class SettingsValidator
         }
 
         ValidateTimings(settings, errors);
+        ValidateFileActivity(settings.FileActivity, errors);
         return errors;
+    }
+
+    /// <summary>
+    /// There must be at least one time window, and each window needs a length and a limit that make sense.
+    /// </summary>
+    private static void ValidateFileActivity(FileActivitySettings activity, List<string> errors)
+    {
+        var rules = activity.EffectiveRules;
+
+        if (rules.Count == 0)
+        {
+            errors.Add("FileActivity:Rules must contain at least one rule (a Window and a Threshold).");
+        }
+
+        for (var i = 0; i < rules.Count; i++)
+        {
+            RequirePositive(rules[i].Window, $"FileActivity:Rules[{i}]:Window", errors);
+
+            if (rules[i].Threshold < 1)
+            {
+                errors.Add($"FileActivity:Rules[{i}]:Threshold must be at least 1.");
+            }
+        }
     }
 
     /// <summary>

@@ -1,9 +1,9 @@
 namespace FileGuard.Core.Models;
 
 /// <summary>
-/// The four kinds of notification the operating system gives about a monitored path.
+/// The four types of notification the operating system gives about a monitored path.
 /// </summary>
-public enum FileSystemEventKind
+public enum FileSystemEventType
 {
     Created,
     Changed,

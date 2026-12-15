@@ -6,4 +6,4 @@ namespace FileGuard.Core.Models;
 /// It is only a hint: it says nothing about what is in the file now, which is why the analyzer always looks at the file itself.
 /// For a rename, OldPath holds the previous path.
 /// </summary>
-public sealed record FileSystemEvent(FileSystemEventKind Kind, string Path, string? OldPath, DateTimeOffset Timestamp);
+public sealed record FileSystemEvent(FileSystemEventType Type, string Path, string? OldPath, DateTimeOffset Timestamp);

@@ -8,7 +8,7 @@ namespace FileGuard.Core.Models;
 /// For a rename, OldPath is the previous path.
 /// </summary>
 public sealed record FileChange(
-    ChangeKind Kind,
+    ChangeType Type,
     string Path,
     string? OldPath,
     DateTimeOffset DetectedAt,

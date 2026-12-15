@@ -215,4 +215,41 @@ public class SettingsValidatorTests
         var error = Assert.Single(SettingsValidator.Validate(settings));
         Assert.Contains("FullRehashInterval", error);
     }
+
+    [Fact]
+    public void DefaultFileActivityRules_AreValid_AndAreTwoWindows()
+    {
+        var settings = Settings(@"C:\Test");
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+        Assert.Equal(2, settings.FileActivity.EffectiveRules.Count);
+        Assert.Equal(TimeSpan.FromSeconds(10), settings.FileActivity.EffectiveRules[0].Window);
+        Assert.Equal(TimeSpan.FromMinutes(5), settings.FileActivity.EffectiveRules[1].Window);
+    }
+
+    [Fact]
+    public void NoFileActivityRules_IsAnError()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.FileActivity.Rules = [];
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("FileActivity:Rules", error);
+    }
+
+    [Fact]
+    public void FileActivityRuleWithoutALengthOrALimit_IsAnError()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.FileActivity.Rules =
+        [
+            new FileActivityRule { Window = TimeSpan.Zero, Threshold = 10 },
+            new FileActivityRule { Window = TimeSpan.FromSeconds(10), Threshold = 0 },
+        ];
+
+        var errors = SettingsValidator.Validate(settings);
+
+        Assert.Contains(errors, e => e.Contains("Rules[0]:Window"));
+        Assert.Contains(errors, e => e.Contains("Rules[1]:Threshold"));
+    }
 }

@@ -1,4 +1,5 @@
 using FileGuard.Cli.Hosting;
+using FileGuard.Core.Detection;
 using FileGuard.Core.Interfaces;
 using FileGuard.Core.Pipeline;
 using FileGuard.Core.Services;
@@ -48,6 +49,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<AnalysisQueue>();
         services.AddSingleton<RetryPolicy>();
         services.AddSingleton<ChangeTracker>();
+        services.AddSingleton<FileActivityMonitor>();
         services.AddSingleton<EventDispatcher>();
         services.AddSingleton<FileChangeAnalyzer>();
         services.AddSingleton<ReconciliationService>();

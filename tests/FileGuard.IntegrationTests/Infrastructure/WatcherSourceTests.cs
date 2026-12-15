@@ -36,14 +36,14 @@ public sealed class WatcherSourceTests : IDisposable
         _temp.Dispose();
     }
 
-    private bool Saw(FileSystemEventKind kind, string path)
+    private bool Saw(FileSystemEventType type, string path)
     {
         while (_events.Reader.TryRead(out var fileSystemEvent))
         {
             _seen.Add(fileSystemEvent);
         }
 
-        return _seen.Any(e => e.Kind == kind && string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+        return _seen.Any(e => e.Type == type && string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed class WatcherSourceTests : IDisposable
 
         var file = _temp.CreateFile(@"monitored\new.txt");
 
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Created, file), "a Created event for the new file");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Created, file), "a Created event for the new file");
     }
 
     [Fact]
@@ -65,7 +65,7 @@ public sealed class WatcherSourceTests : IDisposable
 
         await File.WriteAllTextAsync(file, "two, longer");
 
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Changed, file), "a Changed event for the file");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Changed, file), "a Changed event for the file");
     }
 
     [Fact]
@@ -76,7 +76,7 @@ public sealed class WatcherSourceTests : IDisposable
 
         File.Delete(file);
 
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Deleted, file), "a Deleted event for the file");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Deleted, file), "a Deleted event for the file");
     }
 
     [Fact]
@@ -88,8 +88,8 @@ public sealed class WatcherSourceTests : IDisposable
 
         File.Move(oldPath, newPath);
 
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Renamed, newPath), "a Renamed event");
-        Assert.Contains(_seen, e => e.Kind == FileSystemEventKind.Renamed
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Renamed, newPath), "a Renamed event");
+        Assert.Contains(_seen, e => e.Type == FileSystemEventType.Renamed
             && string.Equals(e.OldPath, oldPath, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -101,7 +101,7 @@ public sealed class WatcherSourceTests : IDisposable
 
         var file = _temp.CreateFile(@"monitored\deep\deeper\a.txt");
 
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Created, file), "a Created event from a subdirectory");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Created, file), "a Created event from a subdirectory");
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public sealed class WatcherSourceTests : IDisposable
 
         var file = _temp.CreateFile(@"monitored\a.txt");
 
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Created, file), "a Created event whose path has no double dots in it");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Created, file), "a Created event whose path has no double dots in it");
     }
 
     [Fact]
@@ -126,8 +126,8 @@ public sealed class WatcherSourceTests : IDisposable
         var inFirst = _temp.CreateFile(@"first\a.txt");
         var inSecond = _temp.CreateFile(@"second\b.txt");
 
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Created, inFirst), "an event from the first directory");
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Created, inSecond), "an event from the second directory");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Created, inFirst), "an event from the first directory");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Created, inSecond), "an event from the second directory");
     }
 
     [Fact]
@@ -138,9 +138,9 @@ public sealed class WatcherSourceTests : IDisposable
         var before = DateTimeOffset.UtcNow;
 
         var file = _temp.CreateFile(@"monitored\a.txt");
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Created, file), "a Created event");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Created, file), "a Created event");
 
-        var created = _seen.First(e => e.Kind == FileSystemEventKind.Created);
+        var created = _seen.First(e => e.Type == FileSystemEventType.Created);
         Assert.InRange(created.Timestamp, before.AddSeconds(-1), DateTimeOffset.UtcNow.AddSeconds(1));
     }
 
@@ -168,6 +168,6 @@ public sealed class WatcherSourceTests : IDisposable
         Assert.Equal(ScanReasons.WatcherRestarted, reasons);
 
         var file = _temp.CreateFile(@"later\a.txt");
-        await Eventually.TrueAsync(() => Saw(FileSystemEventKind.Created, file), "events from the directory once it exists");
+        await Eventually.TrueAsync(() => Saw(FileSystemEventType.Created, file), "events from the directory once it exists");
     }
 }

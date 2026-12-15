@@ -239,4 +239,35 @@ public sealed class MonitoringTests : IAsyncDisposable
 
         await Eventually.StaysFalseAsync(() => _log.Contains("Modified:"), TimeSpan.FromSeconds(1.5), "nothing is reported after stopping");
     }
+
+    [Fact]
+    public async Task ManyFilesInAShortTime_RaiseAFileActivityWarning()
+    {
+        _temp.CreateDirectory("monitored");
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        settings.FileActivity.Rules = [new FileActivityRule { Window = TimeSpan.FromSeconds(10), Threshold = 6 }];
+        var startup = await TakeBaselineAsync(settings);
+        await StartMonitoringAsync(startup);
+
+        for (var i = 0; i < 8; i++)
+        {
+            _temp.CreateFile($@"monitored\burst{i}.txt", $"file number {i}");
+        }
+
+        await Eventually.TrueAsync(() => _log.Contains("Warning: File activity:") && _log.Contains("(limit 6)"), "a file activity warning");
+    }
+
+    [Fact]
+    public async Task OrdinaryActivity_RaisesNoFileActivityWarning()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", "original");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await Eventually.TrueAsync(() => _log.Contains("Scan finished"), "the startup scan to finish");
+
+        await File.WriteAllTextAsync(file, "edited once");
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "the edit to be reported");
+
+        Assert.False(_log.Contains("File activity:"), "one edited file is not abnormal activity");
+    }
 }
