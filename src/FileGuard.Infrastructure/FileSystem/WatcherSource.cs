@@ -100,10 +100,10 @@ public sealed class WatcherSource(
             InternalBufferSize = WatcherBufferSize,
         };
 
-        watcher.Created += (_, e) => Publish(FileSystemEventKind.Created, e.FullPath, null);
-        watcher.Changed += (_, e) => Publish(FileSystemEventKind.Changed, e.FullPath, null);
-        watcher.Deleted += (_, e) => Publish(FileSystemEventKind.Deleted, e.FullPath, null);
-        watcher.Renamed += (_, e) => Publish(FileSystemEventKind.Renamed, e.FullPath, e.OldFullPath);
+        watcher.Created += (_, e) => Publish(FileSystemEventType.Created, e.FullPath, null);
+        watcher.Changed += (_, e) => Publish(FileSystemEventType.Changed, e.FullPath, null);
+        watcher.Deleted += (_, e) => Publish(FileSystemEventType.Deleted, e.FullPath, null);
+        watcher.Renamed += (_, e) => Publish(FileSystemEventType.Renamed, e.FullPath, e.OldFullPath);
         watcher.Error += (_, e) => OnError(watched, e.GetException());
 
         watcher.EnableRaisingEvents = true;
@@ -111,11 +111,11 @@ public sealed class WatcherSource(
     }
 
     // Runs on the operating system's thread: translate, enqueue, return. An exception here could crash the whole process.
-    private void Publish(FileSystemEventKind kind, string path, string? oldPath)
+    private void Publish(FileSystemEventType type, string path, string? oldPath)
     {
         try
         {
-            queue.TryWrite(new FileSystemEvent(kind, path, oldPath, timeProvider.GetUtcNow()));
+            queue.TryWrite(new FileSystemEvent(type, path, oldPath, timeProvider.GetUtcNow()));
         }
         catch (Exception ex)
         {

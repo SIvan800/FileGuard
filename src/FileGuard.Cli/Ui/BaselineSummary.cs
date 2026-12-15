@@ -73,7 +73,7 @@ public static class BaselineSummary
     }
 
     /// <summary>
-    /// Shows which kinds of files the monitored directories contain, which gives the user a quick check
+    /// Shows which types of files the monitored directories contain, which gives the user a quick check
     /// that the baseline covers what they expect.
     /// </summary>
     private static void WriteExtensions(IReadOnlyList<BaselineEntry> entries, TextWriter output)

@@ -42,7 +42,7 @@ public class FileChangeAnalyzerTests
 
         var change = await _analyzer.ProcessAsync(Request());
 
-        Assert.Equal(ChangeKind.Modified, change!.Kind);
+        Assert.Equal(ChangeType.Modified, change!.Type);
         Assert.Equal(_time.GetUtcNow(), change.DetectedAt);
     }
 
@@ -70,7 +70,7 @@ public class FileChangeAnalyzerTests
 
         var change = await _analyzer.ProcessAsync(Request());
 
-        Assert.Equal(ChangeKind.Deleted, change!.Kind);
+        Assert.Equal(ChangeType.Deleted, change!.Type);
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public class FileChangeAnalyzerTests
         Assert.Equal(2, retry2.Attempt);
         var change = await _analyzer.ProcessAsync(retry2);
 
-        Assert.Equal(ChangeKind.Modified, change!.Kind);
+        Assert.Equal(ChangeType.Modified, change!.Type);
         Assert.Equal(0, _queue.PendingCount);
     }
 

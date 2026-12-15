@@ -27,4 +27,9 @@ public class FileGuardSettings
     /// The schedule of the periodic scans that catch what the watcher missed.
     /// </summary>
     public ReconciliationSettings Reconciliation { get; set; } = new();
+
+    /// <summary>
+    /// The time windows and limits of the file activity monitor, which watches for an abnormal rate of file activity.
+    /// </summary>
+    public FileActivitySettings FileActivity { get; set; } = new();
 }

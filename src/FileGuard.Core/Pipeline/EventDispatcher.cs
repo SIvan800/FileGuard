@@ -1,22 +1,36 @@
+using FileGuard.Core.Detection;
 using FileGuard.Core.Models;
+using FileGuard.Core.Settings;
+using Microsoft.Extensions.Logging;
 
 namespace FileGuard.Core.Pipeline;
 
 /// <summary>
-/// The link between the two queues. It reads the file system events that WatcherSource put into RawEventQueue
-/// and turns each into a "look at this path" request on AnalysisQueue, in the live lane.
-/// It does no file access and no thinking, only translation, so it keeps up with even a burst of events
-/// and the watcher's queue never backs up behind slow analysis.
+/// The first stop for every file system event, and the link between the raw event queue and the analysis queue.
+/// It reads the events that WatcherSource put into RawEventQueue and does two things with each, both without touching any file.
+/// First it hands the event to FileActivityMonitor, which counts it in the sliding windows; this happens at once, so an abnormal rate of activity
+/// is noticed even when the analysis of the files is still catching up, and a signal that comes back is written to the console log.
+/// Then it turns the event into a "look at this path" request in the live lane of AnalysisQueue.
+/// It does only translation and counting, so it keeps up with even a burst of events and the watcher's queue never backs up behind slow analysis.
 /// It does not try to tell files from directories (an event does not say); the analyzer finds that out when it looks.
 /// </summary>
-public sealed class EventDispatcher(RawEventQueue events, AnalysisQueue analysisQueue)
+public sealed class EventDispatcher(
+    RawEventQueue events,
+    AnalysisQueue analysisQueue,
+    FileActivityMonitor activityMonitor,
+    ILogger<EventDispatcher> logger)
 {
     /// <summary>
-    /// Turns one event into a request. Only a rename carries an old path.
+    /// Handles one event: counts it in the activity windows and queues the path for analysis. Only a rename carries an old path.
     /// </summary>
     public void Dispatch(FileSystemEvent fileSystemEvent)
     {
-        var oldPath = fileSystemEvent.Kind == FileSystemEventKind.Renamed ? fileSystemEvent.OldPath : null;
+        foreach (var signal in activityMonitor.Record(fileSystemEvent))
+        {
+            logger.LogWarning("{Description}", Describe(signal));
+        }
+
+        var oldPath = fileSystemEvent.Type == FileSystemEventType.Renamed ? fileSystemEvent.OldPath : null;
         analysisQueue.Enqueue(new AnalysisRequest(fileSystemEvent.Path, oldPath, AnalysisSource.Live));
     }
 
@@ -36,5 +50,17 @@ public sealed class EventDispatcher(RawEventQueue events, AnalysisQueue analysis
         {
             // FileGuard is stopping.
         }
+    }
+
+    private static string Describe(FileActivitySignal signal)
+    {
+        var examples = string.Join(", ", signal.SamplePaths.Take(3));
+
+        return $"File activity: {signal.DistinctFiles} files in {FileActivityRule.DescribeWindow(signal.Window)} (limit {signal.Threshold}): "
+            + $"Modified {signal.FilesByType[FileSystemEventType.Changed]}, "
+            + $"Created {signal.FilesByType[FileSystemEventType.Created]}, "
+            + $"Renamed {signal.FilesByType[FileSystemEventType.Renamed]}, "
+            + $"Deleted {signal.FilesByType[FileSystemEventType.Deleted]}. "
+            + $"For example: {examples}";
     }
 }

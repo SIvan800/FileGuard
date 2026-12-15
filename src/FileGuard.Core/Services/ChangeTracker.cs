@@ -122,7 +122,7 @@ public sealed class ChangeTracker
         }
 
         _known[path] = known with { Exists = false };
-        return new FileChange(ChangeKind.Deleted, path, null, now, null, _baseline.GetValueOrDefault(path));
+        return new FileChange(ChangeType.Deleted, path, null, now, null, _baseline.GetValueOrDefault(path));
     }
 
     private FileChange? ApplyPresent(string path, string? oldPath, FileReadResult result, DateTimeOffset now)
@@ -138,7 +138,7 @@ public sealed class ChangeTracker
         {
             _known[oldPath] = old with { Exists = false };
             _known[path] = current;
-            return new FileChange(ChangeKind.Renamed, path, oldPath, now, fingerprint, _baseline.GetValueOrDefault(oldPath));
+            return new FileChange(ChangeType.Renamed, path, oldPath, now, fingerprint, _baseline.GetValueOrDefault(oldPath));
         }
 
         _baseline.TryGetValue(path, out var baselineEntry);
@@ -150,7 +150,7 @@ public sealed class ChangeTracker
             // Back with exactly its approved content: restored, not new.
             return SameContent(baselineEntry?.Sha256, fingerprint.Sha256)
                 ? null
-                : new FileChange(ChangeKind.Created, path, null, now, fingerprint, baselineEntry);
+                : new FileChange(ChangeType.Created, path, null, now, fingerprint, baselineEntry);
         }
 
         _known[path] = current;
@@ -167,7 +167,7 @@ public sealed class ChangeTracker
             return null;
         }
 
-        return new FileChange(ChangeKind.Modified, path, null, now, fingerprint, baselineEntry);
+        return new FileChange(ChangeType.Modified, path, null, now, fingerprint, baselineEntry);
     }
 
     private static bool SameContent(string? first, string? second) =>

@@ -10,7 +10,7 @@ namespace FileGuard.IntegrationTests.Hosting;
 
 /// <summary>
 /// Runs the real startup sequence against real temporary directories, so these tests are the Week 1 demo in automated form:
-/// first run, second run, --rebaseline, changed directories, and every kind of problem that should stop FileGuard.
+/// first run, second run, --rebaseline, changed directories, and every type of problem that should stop FileGuard.
 /// </summary>
 public class StartupRunnerTests
 {

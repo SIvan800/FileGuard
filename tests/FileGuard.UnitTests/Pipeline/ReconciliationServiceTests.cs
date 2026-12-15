@@ -173,7 +173,7 @@ public class ReconciliationServiceTests
     }
 
     [Fact]
-    public async Task FailedScan_IsRepeated_AsTheSameKindOfScan_AfterTheMinimumGap()
+    public async Task FailedScan_IsRepeated_AsTheSameTypeOfScan_AfterTheMinimumGap()
     {
         var flaky = new FlakyEnumerator(_enumerator);
         using var cancellation = new CancellationTokenSource();

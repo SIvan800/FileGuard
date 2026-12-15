@@ -25,7 +25,7 @@ public class ChangeTrackerTests
         var change = tracker.Apply(Doc, null, Ok("BBB"), Now);
 
         Assert.NotNull(change);
-        Assert.Equal(ChangeKind.Modified, change.Kind);
+        Assert.Equal(ChangeType.Modified, change.Type);
         Assert.Equal(Doc, change.Path);
         Assert.Equal("BBB", change.Current!.Sha256);
         Assert.Equal("AAA", change.Baseline!.Sha256);
@@ -67,7 +67,7 @@ public class ChangeTrackerTests
 
         var change = tracker.Apply(Doc, null, Ok("CCC"), Now);
 
-        Assert.Equal(ChangeKind.Modified, change!.Kind);
+        Assert.Equal(ChangeType.Modified, change!.Type);
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public class ChangeTrackerTests
 
         var change = tracker.Apply(Doc, null, Status(FileReadStatus.NotFound), Now);
 
-        Assert.Equal(ChangeKind.Deleted, change!.Kind);
+        Assert.Equal(ChangeType.Deleted, change!.Type);
         Assert.Null(change.Current);
         Assert.Equal("AAA", change.Baseline!.Sha256);
         Assert.Null(tracker.Apply(Doc, null, Status(FileReadStatus.NotFound), Now));
@@ -98,7 +98,7 @@ public class ChangeTrackerTests
 
         var change = tracker.Apply(@"C:\Docs\new.txt", null, Ok("NNN"), Now);
 
-        Assert.Equal(ChangeKind.Created, change!.Kind);
+        Assert.Equal(ChangeType.Created, change!.Type);
         Assert.Null(change.Baseline);
     }
 
@@ -117,7 +117,7 @@ public class ChangeTrackerTests
         var tracker = TrackerWith(Entry(Doc, "AAA"));
         tracker.Apply(Doc, null, Status(FileReadStatus.NotFound), Now);
 
-        Assert.Equal(ChangeKind.Created, tracker.Apply(Doc, null, Ok("ZZZ"), Now)!.Kind);
+        Assert.Equal(ChangeType.Created, tracker.Apply(Doc, null, Ok("ZZZ"), Now)!.Type);
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public class ChangeTrackerTests
 
         var change = tracker.Apply(renamed, Doc, Ok("AAA"), Now);
 
-        Assert.Equal(ChangeKind.Renamed, change!.Kind);
+        Assert.Equal(ChangeType.Renamed, change!.Type);
         Assert.Equal(renamed, change.Path);
         Assert.Equal(Doc, change.OldPath);
         Assert.Equal("AAA", change.Baseline!.Sha256);
@@ -142,7 +142,7 @@ public class ChangeTrackerTests
 
         var change = tracker.Apply(@"C:\Docs\report.docx", @"C:\Docs\~WRD0001.tmp", Ok("AAA"), Now);
 
-        Assert.Equal(ChangeKind.Created, change!.Kind);
+        Assert.Equal(ChangeType.Created, change!.Type);
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public class ChangeTrackerTests
         var tracker = TrackerWith(Entry(Doc, sha: null));
 
         Assert.Null(tracker.Apply(Doc, null, Ok("AAA"), Now));
-        Assert.Equal(ChangeKind.Modified, tracker.Apply(Doc, null, Ok("BBB"), Now)!.Kind);
+        Assert.Equal(ChangeType.Modified, tracker.Apply(Doc, null, Ok("BBB"), Now)!.Type);
     }
 
     [Theory]
