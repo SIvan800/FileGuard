@@ -6,7 +6,7 @@ namespace FileGuard.Core.Settings;
 /// that each one is a full path, that the directories do not overlap, and that the baseline directory is kept outside them.
 /// It only reads the text of the settings. Whether the directories really exist and can be written to
 /// is checked afterwards by DirectoryPermissionsValidator.
-/// It also checks that the monitoring timings (queue size, retries, scan intervals), the file activity windows and the detection settings are sensible.
+/// It also checks that the monitoring timings (queue size, retries, scan intervals), the file activity windows, the detection settings and the canary names are sensible.
 /// It reports every problem at once, so the user can fix the whole file in a single pass.
 /// </summary>
 public static class SettingsValidator
@@ -96,7 +96,41 @@ public static class SettingsValidator
         ValidateTimings(settings, errors);
         ValidateFileActivity(settings.FileActivity, errors);
         ValidateDetection(settings.Detection, errors);
+        ValidateCanary(settings.Canary, errors);
         return errors;
+    }
+
+    /// <summary>
+    /// There must be at least one canary name. Each must be a plain file name (not a path, not blank, no characters Windows does not allow),
+    /// and no two may be the same name, because file names are not case-sensitive on Windows.
+    /// </summary>
+    private static void ValidateCanary(CanarySettings canary, List<string> errors)
+    {
+        var names = canary.EffectiveFileNames;
+
+        if (names.Count == 0)
+        {
+            errors.Add("Canary:FileNames must contain at least one file name.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < names.Count; i++)
+        {
+            var name = names[i];
+
+            if (string.IsNullOrWhiteSpace(name)
+                || name is "." or ".."
+                || name != name.Trim()
+                || name.EndsWith('.')
+                || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            {
+                errors.Add($"Canary:FileNames[{i}] ('{name}') must be a plain file name, for example \"Important-Notes.txt\": no directory, no spaces at the ends, no trailing dot and none of the characters \\ / : * ? \" < > |.");
+            }
+            else if (!seen.Add(name))
+            {
+                errors.Add($"Canary:FileNames[{i}] ('{name}') is listed more than once (file names are not case-sensitive).");
+            }
+        }
     }
 
     /// <summary>

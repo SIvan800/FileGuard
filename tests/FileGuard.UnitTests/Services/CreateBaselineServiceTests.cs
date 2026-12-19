@@ -32,7 +32,7 @@ public class CreateBaselineServiceTests
         Scan(File(@"C:\Docs\Report.docx", size: 90));
         _reader.Returns(@"C:\Docs\Report.docx", Read("abc123", size: 120, entropy: 7.5));
 
-        var baseline = await _service.CreateAsync([@"C:\Docs"]);
+        var baseline = await _service.CreateAsync([@"C:\Docs"], []);
 
         var entry = Assert.Single(baseline.Entries);
         Assert.Equal(@"C:\Docs\Report.docx", entry.Path);
@@ -42,6 +42,33 @@ public class CreateBaselineServiceTests
         Assert.Equal(7.5, entry.Entropy);
         Assert.Equal(120, entry.SizeBytes); // the size of what was actually read
         Assert.Equal(FileTime, entry.LastWriteTimeUtc);
+    }
+
+    [Fact]
+    public async Task OnlyFilesAtTheGivenCanaryPaths_AreFlaggedAsCanaries()
+    {
+        Scan(File(@"C:\Docs\Important-Notes.txt"), File(@"C:\Docs\report.docx"), File(@"C:\Docs\sub\Important-Notes.txt"));
+        _reader.Returns(@"C:\Docs\Important-Notes.txt", Read("c"));
+        _reader.Returns(@"C:\Docs\report.docx", Read("r"));
+        _reader.Returns(@"C:\Docs\sub\Important-Notes.txt", Read("s"));
+
+        var baseline = await _service.CreateAsync([@"C:\Docs"], [@"c:\docs\important-notes.txt"]); // the comparison ignores case, like Windows
+
+        Assert.Equal(
+            [@"C:\Docs\Important-Notes.txt"],
+            baseline.Entries.Where(e => e.IsCanary).Select(e => e.Path));
+        Assert.Equal(3, baseline.Entries.Count);
+    }
+
+    [Fact]
+    public async Task WithoutCanaryPaths_NoEntryIsAFlaggedCanary()
+    {
+        Scan(File(@"C:\Docs\Important-Notes.txt"));
+        _reader.Returns(@"C:\Docs\Important-Notes.txt", Read("c"));
+
+        var baseline = await _service.CreateAsync([@"C:\Docs"], []);
+
+        Assert.DoesNotContain(baseline.Entries, e => e.IsCanary);
     }
 
     [Theory]
@@ -54,7 +81,7 @@ public class CreateBaselineServiceTests
         Scan(File(path));
         _reader.Returns(path, Read("h"));
 
-        var baseline = await _service.CreateAsync([@"C:\Docs"]);
+        var baseline = await _service.CreateAsync([@"C:\Docs"], []);
 
         Assert.Equal(expected, Assert.Single(baseline.Entries).Suffix);
     }
@@ -68,7 +95,7 @@ public class CreateBaselineServiceTests
         Scan(File(@"C:\Docs\busy.db", size: 777));
         _reader.Returns(@"C:\Docs\busy.db", FileReadResult.Failure(status));
 
-        var baseline = await _service.CreateAsync([@"C:\Docs"]);
+        var baseline = await _service.CreateAsync([@"C:\Docs"], []);
 
         var entry = Assert.Single(baseline.Entries);
         Assert.Equal(status, entry.ReadStatus);
@@ -85,7 +112,7 @@ public class CreateBaselineServiceTests
         _reader.Returns(@"C:\Docs\gone.tmp", FileReadResult.Failure(FileReadStatus.NotFound));
         _reader.Returns(@"C:\Docs\kept.txt", Read("h"));
 
-        var baseline = await _service.CreateAsync([@"C:\Docs"]);
+        var baseline = await _service.CreateAsync([@"C:\Docs"], []);
 
         Assert.Equal(@"C:\Docs\kept.txt", Assert.Single(baseline.Entries).Path);
     }
@@ -98,7 +125,7 @@ public class CreateBaselineServiceTests
         _reader.Returns(@"C:\Docs\b.txt", FileReadResult.Failure(FileReadStatus.Locked));
         _reader.Returns(@"C:\Docs\c.txt", Read("hc"));
 
-        var baseline = await _service.CreateAsync([@"C:\Docs"]);
+        var baseline = await _service.CreateAsync([@"C:\Docs"], []);
 
         Assert.Equal(
             [FileReadStatus.Success, FileReadStatus.Locked, FileReadStatus.Success],
@@ -112,7 +139,7 @@ public class CreateBaselineServiceTests
         var unreadable = new UnreadableDirectory(@"C:\Docs\secret", "Access denied");
         _enumerator.Result = new FileScanResult([], [unreadable]);
 
-        var baseline = await _service.CreateAsync([@"C:\Docs", @"D:\Photos"]);
+        var baseline = await _service.CreateAsync([@"C:\Docs", @"D:\Photos"], []);
 
         Assert.Equal([@"C:\Docs", @"D:\Photos"], baseline.MonitoredDirectories);
         Assert.Equal([unreadable], baseline.UnreadableDirectories);
@@ -123,7 +150,7 @@ public class CreateBaselineServiceTests
     [Fact]
     public async Task TheMonitoredDirectories_AreGivenToTheFileLister()
     {
-        await _service.CreateAsync([@"C:\Docs", @"D:\Photos"]);
+        await _service.CreateAsync([@"C:\Docs", @"D:\Photos"], []);
 
         Assert.Equal([@"C:\Docs", @"D:\Photos"], _enumerator.ScannedDirectories);
     }
@@ -136,6 +163,6 @@ public class CreateBaselineServiceTests
         await cancellation.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            _service.CreateAsync([@"C:\Docs"], cancellation.Token));
+            _service.CreateAsync([@"C:\Docs"], [], cancellation.Token));
     }
 }

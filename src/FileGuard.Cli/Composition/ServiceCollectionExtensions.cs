@@ -38,6 +38,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDirectoryPermissionsValidator, DirectoryPermissionsValidator>();
 
         // Logic and startup sequence
+        services.AddSingleton(settings.Canary);
+        services.AddSingleton<ICanaryFileWriter, CanaryFileWriter>();
+        services.AddSingleton<ICanaryService, CanaryService>();
         services.AddSingleton<ICreateBaselineService, CreateBaselineService>();
         services.AddSingleton<StartupRunner>();
 
@@ -57,6 +60,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFileChangeDetector, EntropyIncreaseDetector>();
         services.AddSingleton<IFileChangeDetector, SuffixDetector>();
         services.AddSingleton<IFileChangeDetector, RansomNoteDetector>();
+        services.AddSingleton<IFileChangeDetector, CanaryDetector>();
         services.AddSingleton<EventDispatcher>();
         services.AddSingleton<FileChangeAnalyzer>();
         services.AddSingleton<ReconciliationService>();

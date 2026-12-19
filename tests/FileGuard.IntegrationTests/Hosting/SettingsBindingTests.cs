@@ -87,6 +87,30 @@ public class SettingsBindingTests
         Assert.Empty(settings.Detection.RansomNotePatterns);
     }
 
+    [Fact]
+    public void CanaryNamesInTheFile_ReplaceTheDefaults_InsteadOfBeingAddedToThem()
+    {
+        var settings = Bind("""{ "FileGuard": { "Canary": { "FileNames": [ "Budget-Draft.txt" ] } } }""");
+
+        Assert.Equal(["Budget-Draft.txt"], settings.Canary.EffectiveFileNames);
+    }
+
+    [Fact]
+    public void WithoutACanarySection_TheTwoDefaultNamesAreUsed()
+    {
+        var settings = Bind("""{ "FileGuard": { "MonitoredDirectories": [] } }""");
+
+        Assert.Equal(["Important-Notes.txt", "Meeting-Notes.txt"], settings.Canary.EffectiveFileNames);
+    }
+
+    [Fact]
+    public void ShippedAppSettings_NameTheTwoDefaultCanaries()
+    {
+        var settings = Bind(ShippedAppSettings());
+
+        Assert.Equal(["Important-Notes.txt", "Meeting-Notes.txt"], settings.Canary.EffectiveFileNames);
+    }
+
     // The lists that were reviewed and approved. The shipped appsettings.json must contain exactly these, no more and no fewer.
     private static readonly string[] ApprovedSuffixes =
     [

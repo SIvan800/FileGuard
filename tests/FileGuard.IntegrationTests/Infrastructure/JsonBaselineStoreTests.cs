@@ -138,6 +138,38 @@ public class JsonBaselineStoreTests
     }
 
     [Fact]
+    public async Task BaselineWrittenBeforeCanaries_LoadsWithNoEntryFlaggedAsACanary()
+    {
+        using var temp = new TempDirectory();
+        var baselineDirectory = temp.CreateDirectory("baseline");
+        await File.WriteAllTextAsync(Path.Combine(baselineDirectory, "baseline.json"), BaselineWrittenByWeek3);
+
+        var loaded = await new JsonBaselineStore(baselineDirectory).LoadAsync();
+
+        Assert.All(loaded!.Entries, e => Assert.False(e.IsCanary));
+    }
+
+    [Fact]
+    public async Task CanaryFlag_IsWrittenOnlyForCanaries_AndIsLoadedBack()
+    {
+        using var temp = new TempDirectory();
+        var store = new JsonBaselineStore(temp.Combine("baseline"));
+        var sample = SampleBaseline();
+        var canary = new BaselineEntry(@"C:\Docs\Important-Notes.txt", ".txt", 2000, new DateTime(2026, 12, 12, 10, 0, 0, DateTimeKind.Utc),
+            FileReadStatus.Success, "feed", 4.1, IsCanary: true);
+        var baseline = sample with { Entries = [.. sample.Entries, canary] };
+
+        await store.SaveAsync(baseline);
+
+        var json = await File.ReadAllTextAsync(store.Location);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(json, "\"isCanary\": true")); // only the canary carries the field
+        Assert.DoesNotContain("\"isCanary\": false", json);
+        var loaded = await store.LoadAsync();
+        Assert.Equal(baseline.Entries, loaded!.Entries);
+        Assert.Equal([canary.Path], loaded.Entries.Where(e => e.IsCanary).Select(e => e.Path));
+    }
+
+    [Fact]
     public async Task SavedFile_IsReadableJson_WithTheVersionAndTextualStatuses()
     {
         using var temp = new TempDirectory();
