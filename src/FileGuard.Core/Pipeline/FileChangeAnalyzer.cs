@@ -15,14 +15,16 @@ namespace FileGuard.Core.Pipeline;
 /// that was renamed or removed makes it request a scan, because the watcher does not report the files inside.
 /// There is exactly one analyzer on purpose, so two analyses of the same path can never race each other.
 /// A verified change is written to the console log and then handed to every registered detector (IFileChangeDetector), which examine it and
-/// return signals: evidence such as "the entropy rose sharply". The analyzer only logs each signal as a warning; it does not decide whether an attack
-/// is happening (that is the job of the risk score of a later week). A detector that fails is logged and skipped, so it cannot hide what the others found.
+/// return signals: evidence such as "the entropy rose sharply". The analyzer logs each signal as a warning and hands it to SignalQueue; it does not
+/// decide whether an attack is happening (that is the job of the risk score, RiskEvaluator). A detector that fails is logged and skipped, so it cannot
+/// hide what the others found.
 /// </summary>
 public sealed class FileChangeAnalyzer(
     AnalysisQueue queue,
     IFileContentReader reader,
     ChangeTracker tracker,
     IEnumerable<IFileChangeDetector> detectors,
+    SignalQueue signals,
     RetryPolicy retryPolicy,
     ReconciliationTrigger trigger,
     TimeProvider timeProvider,
@@ -107,7 +109,8 @@ public sealed class FileChangeAnalyzer(
     }
 
     /// <summary>
-    /// Runs every detector on the change and logs what they found as warnings. A failing detector is logged and the others still run.
+    /// Runs every detector on the change, logs what they found as warnings and passes the signals on to the risk score.
+    /// A failing detector is logged and the others still run.
     /// </summary>
     private void ReportSignals(FileChange change)
     {
@@ -118,6 +121,7 @@ public sealed class FileChangeAnalyzer(
                 foreach (var signal in detector.Inspect(change))
                 {
                     logger.LogWarning("{Description}", Describe(signal));
+                    signals.Publish(signal);
                 }
             }
             catch (Exception ex)

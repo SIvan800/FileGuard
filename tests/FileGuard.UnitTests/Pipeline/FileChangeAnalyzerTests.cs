@@ -19,6 +19,7 @@ public class FileChangeAnalyzerTests
     private readonly ReconciliationTrigger _trigger = new();
     private readonly ListLogger<FileChangeAnalyzer> _logger = new();
     private readonly List<IFileChangeDetector> _detectors = [];
+    private readonly SignalQueue _signals = new();
     private readonly AnalysisQueue _queue;
     private readonly FileChangeAnalyzer _analyzer;
 
@@ -31,7 +32,7 @@ public class FileChangeAnalyzerTests
 
         _queue = new AnalysisQueue(_time);
         _tracker.Load(BaselineOf(Entry(Doc, "AAA")));
-        _analyzer = new FileChangeAnalyzer(_queue, _reader, _tracker, _detectors, new RetryPolicy(settings), _trigger, _time, _logger);
+        _analyzer = new FileChangeAnalyzer(_queue, _reader, _tracker, _detectors, _signals, new RetryPolicy(settings), _trigger, _time, _logger);
     }
 
     private static AnalysisRequest Request(string path = Doc, string? oldPath = null, int attempt = 0) =>
@@ -207,7 +208,7 @@ public class FileChangeAnalyzerTests
     public async Task RunningLoop_ContinuesAfterAnUnexpectedError()
     {
         var throwing = new ThrowingReader(Doc);
-        var analyzer = new FileChangeAnalyzer(_queue, throwing, _tracker, _detectors, new RetryPolicy(new FileGuardSettings()), _trigger, _time, _logger);
+        var analyzer = new FileChangeAnalyzer(_queue, throwing, _tracker, _detectors, _signals, new RetryPolicy(new FileGuardSettings()), _trigger, _time, _logger);
         using var cancellation = new CancellationTokenSource();
         var running = analyzer.RunAsync(cancellation.Token);
 
@@ -259,6 +260,22 @@ public class FileChangeAnalyzerTests
         await RunUntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Warning")));
 
         Assert.Contains($"Warning: Canary file modified: {Doc}", _logger.Messages);
+    }
+
+    [Fact]
+    public async Task DetectorSignals_AreAlsoPassedOnToTheRiskScore()
+    {
+        _detectors.Add(new FixedDetector(change => [new RansomNoteSignal(change.Path, change.DetectedAt, "*NOTE*")]));
+        _detectors.Add(new FixedDetector(change => [new EntropyIncreaseSignal(change.Path, change.DetectedAt, 4.0, 7.9)]));
+        _reader.Returns(Doc, Ok("BBB"));
+
+        await RunUntilAsync(() => _logger.Messages.Count(m => m.StartsWith("Warning")) >= 2);
+
+        Assert.True(_signals.Reader.TryRead(out var first));
+        Assert.True(_signals.Reader.TryRead(out var second));
+        Assert.IsType<RansomNoteSignal>(first);
+        Assert.IsType<EntropyIncreaseSignal>(second);
+        Assert.False(_signals.Reader.TryRead(out _));
     }
 
     [Fact]

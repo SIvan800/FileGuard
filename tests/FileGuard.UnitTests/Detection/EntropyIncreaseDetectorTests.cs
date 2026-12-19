@@ -109,6 +109,17 @@ public class EntropyIncreaseDetectorTests
     }
 
     [Fact]
+    public void Signal_CarriesTheOldPathOfARename_AndNoneOtherwise()
+    {
+        var renamed = Assert.Single(_detector.Inspect(Renamed(Doc, Doc + ".locked", TextBytes(Size), RandomBytes(Size))));
+        var modified = Assert.Single(_detector.Inspect(Modified(Doc, TextBytes(Size), RandomBytes(Size))));
+
+        Assert.Equal(Doc, renamed.OldPath);
+        Assert.Equal(Doc + ".locked", renamed.Path);
+        Assert.Null(modified.OldPath);
+    }
+
+    [Fact]
     public void RenamedFileTheBaselineNeverKnew_HasNothingToCompareWith()
     {
         var change = RenamedUnknownFile(@"C:\Docs\~tmp0001.tmp", Doc, RandomBytes(Size));

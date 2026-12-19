@@ -11,6 +11,7 @@ public class EventDispatcherTests
 {
     private readonly RawEventQueue _events;
     private readonly AnalysisQueue _analysis = new(TimeProvider.System);
+    private readonly SignalQueue _signals = new();
     private readonly ListLogger<EventDispatcher> _logger = new();
     private readonly EventDispatcher _dispatcher;
 
@@ -22,7 +23,7 @@ public class EventDispatcherTests
         };
 
         _events = new RawEventQueue(settings, new ReconciliationTrigger());
-        _dispatcher = new EventDispatcher(_events, _analysis, new FileActivityMonitor(settings, NullLogger<FileActivityMonitor>.Instance), _logger);
+        _dispatcher = new EventDispatcher(_events, _analysis, new FileActivityMonitor(settings, NullLogger<FileActivityMonitor>.Instance), _signals, _logger);
     }
 
     private static FileSystemEvent Event(FileSystemEventType type, string path, string? oldPath = null) =>
@@ -87,6 +88,21 @@ public class EventDispatcherTests
         var message = Assert.Single(_logger.Messages);
         Assert.StartsWith("Warning: File activity: 3 files in 10 s (limit 3)", message);
         Assert.Contains("Modified 1, Created 1, Renamed 0, Deleted 1", message);
+    }
+
+    [Fact]
+    public void ActivitySignal_IsAlsoPassedOnToTheRiskScore()
+    {
+        _dispatcher.Dispatch(Event(FileSystemEventType.Created, @"C:\Docs\a.txt"));
+        _dispatcher.Dispatch(Event(FileSystemEventType.Changed, @"C:\Other\b.txt"));
+        Assert.False(_signals.Reader.TryRead(out _)); // below the limit: nothing to pass on
+
+        _dispatcher.Dispatch(Event(FileSystemEventType.Deleted, @"D:\Third\c.txt"));
+
+        Assert.True(_signals.Reader.TryRead(out var item));
+        var signal = Assert.IsType<FileActivitySignal>(item);
+        Assert.Equal(3, signal.DistinctFiles);
+        Assert.False(_signals.Reader.TryRead(out _));
     }
 
     [Fact]

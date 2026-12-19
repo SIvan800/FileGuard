@@ -8,7 +8,8 @@ public sealed record EntropyIncreaseSignal(
     string Path,
     DateTimeOffset DetectedAt,
     double BaselineEntropy,
-    double CurrentEntropy) : DetectionSignal(Path, DetectedAt)
+    double CurrentEntropy,
+    string? OldPath = null) : DetectionSignal(Path, DetectedAt, OldPath)
 {
     /// <summary>
     /// How many bits per byte the entropy rose compared with the baseline.

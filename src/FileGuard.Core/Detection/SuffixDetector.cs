@@ -13,7 +13,7 @@ namespace FileGuard.Core.Detection;
 /// Suffixes are compared without regard to case, and only the last one counts: "report.docx.locked" has the suffix ".locked", which is how
 /// a ransomware that appends its marker is recognised by the list; recognising the original name inside it is deliberately not attempted.
 /// A legitimate rename (a user changing .txt to .md) also gives a signal. That is acceptable because a signal is only evidence, and a
-/// single one carries little weight in the risk score of a later week.
+/// single one is not significant in the risk score (RiskScorer): suffix evidence counts only from several different files.
 /// </summary>
 public sealed class SuffixDetector(DetectionSettings settings) : IFileChangeDetector
 {
@@ -47,7 +47,7 @@ public sealed class SuffixDetector(DetectionSettings settings) : IFileChangeDete
 
         return matchedRules == default
             ? []
-            : [new SuspiciousSuffixSignal(change.Path, change.DetectedAt, suffix, oldSuffix, matchedRules)];
+            : [new SuspiciousSuffixSignal(change.Path, change.DetectedAt, suffix, oldSuffix, matchedRules, change.OldPath)];
     }
 
     /// <summary>

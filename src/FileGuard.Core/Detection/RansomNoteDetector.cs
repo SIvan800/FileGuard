@@ -11,7 +11,7 @@ namespace FileGuard.Core.Detection;
 /// without its directory and without regard to case, against the configured patterns, using .NET's built-in wildcard matching
 /// (* for any characters, ? for one character), so no regular expressions are involved.
 /// It reports the first pattern that matches. It looks at the name only, so an ordinary file that happens to be called like a note is also
-/// reported; that is why the result is evidence for the risk score of a later week and not an alert.
+/// reported; that is why the result is evidence for the risk score (RiskScorer) and not an alert.
 /// </summary>
 public sealed class RansomNoteDetector(DetectionSettings settings) : IFileChangeDetector
 {
@@ -30,7 +30,7 @@ public sealed class RansomNoteDetector(DetectionSettings settings) : IFileChange
         {
             if (FileSystemName.MatchesSimpleExpression(pattern, name, ignoreCase: true))
             {
-                return [new RansomNoteSignal(change.Path, change.DetectedAt, pattern)];
+                return [new RansomNoteSignal(change.Path, change.DetectedAt, pattern, change.OldPath)];
             }
         }
 

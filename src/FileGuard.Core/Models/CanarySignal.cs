@@ -10,4 +10,4 @@ public sealed record CanarySignal(
     string Path,
     DateTimeOffset DetectedAt,
     ChangeType Type,
-    string? OldPath) : DetectionSignal(Path, DetectedAt);
+    string? OldPath) : DetectionSignal(Path, DetectedAt, OldPath);

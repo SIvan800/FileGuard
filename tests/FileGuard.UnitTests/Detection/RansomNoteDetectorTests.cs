@@ -30,6 +30,14 @@ public class RansomNoteDetectorTests
     }
 
     [Fact]
+    public void Signal_CarriesTheOldPathOfARename()
+    {
+        var change = Renamed(@"C:\Docs\x.tmp", @"C:\Docs\HOW_TO_DECRYPT.txt", Content, Content);
+
+        Assert.Equal(@"C:\Docs\x.tmp", Assert.Single(_detector.Inspect(change)).OldPath);
+    }
+
+    [Fact]
     public void FileRenamedToANoteLikeName_IsReported()
     {
         var change = Renamed(@"C:\Docs\x.tmp", @"C:\Docs\HOW_TO_DECRYPT.txt", Content, Content);

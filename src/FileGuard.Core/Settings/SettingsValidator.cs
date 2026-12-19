@@ -6,7 +6,7 @@ namespace FileGuard.Core.Settings;
 /// that each one is a full path, that the directories do not overlap, and that the baseline directory is kept outside them.
 /// It only reads the text of the settings. Whether the directories really exist and can be written to
 /// is checked afterwards by DirectoryPermissionsValidator.
-/// It also checks that the monitoring timings (queue size, retries, scan intervals), the file activity windows, the detection settings and the canary names are sensible.
+/// It also checks that the monitoring timings (queue size, retries, scan intervals), the file activity windows, the detection settings, the canary names and the risk settings are sensible.
 /// It reports every problem at once, so the user can fix the whole file in a single pass.
 /// </summary>
 public static class SettingsValidator
@@ -97,7 +97,58 @@ public static class SettingsValidator
         ValidateFileActivity(settings.FileActivity, errors);
         ValidateDetection(settings.Detection, errors);
         ValidateCanary(settings.Canary, errors);
+        ValidateRisk(settings.Risk, errors);
         return errors;
+    }
+
+    /// <summary>
+    /// The evidence window must be longer than zero, every file count must be at least 1, every weight must be between 0 and 100 (the score
+    /// itself never goes above 100), and the three severity thresholds must be between 1 and 100 and strictly rise from Info to Critical.
+    /// </summary>
+    private static void ValidateRisk(RiskSettings risk, List<string> errors)
+    {
+        RequirePositive(risk.Window, "Risk:Window", errors);
+        RequireAtLeastOne(risk.EntropyIncreaseFilesForFullWeight, "Risk:EntropyIncreaseFilesForFullWeight", errors);
+        RequireAtLeastOne(risk.SuspiciousSuffixFilesForFullWeight, "Risk:SuspiciousSuffixFilesForFullWeight", errors);
+        RequireAtLeastOne(risk.ConsoleFilesShown, "Risk:ConsoleFilesShown", errors);
+
+        var weights = risk.Weights;
+        RequireWithin(weights.ChangeRate, 0, "Risk:Weights:ChangeRate", errors);
+        RequireWithin(weights.EntropyIncrease, 0, "Risk:Weights:EntropyIncrease", errors);
+        RequireWithin(weights.SuspiciousSuffix, 0, "Risk:Weights:SuspiciousSuffix", errors);
+        RequireWithin(weights.RansomNote, 0, "Risk:Weights:RansomNote", errors);
+        RequireWithin(weights.Canary, 0, "Risk:Weights:Canary", errors);
+
+        var thresholds = risk.Thresholds;
+        RequireWithin(thresholds.Info, 1, "Risk:Thresholds:Info", errors);
+        RequireWithin(thresholds.Warning, 1, "Risk:Thresholds:Warning", errors);
+        RequireWithin(thresholds.Critical, 1, "Risk:Thresholds:Critical", errors);
+
+        if (thresholds.Warning <= thresholds.Info)
+        {
+            errors.Add("Risk:Thresholds:Warning must be higher than Risk:Thresholds:Info.");
+        }
+
+        if (thresholds.Critical <= thresholds.Warning)
+        {
+            errors.Add("Risk:Thresholds:Critical must be higher than Risk:Thresholds:Warning.");
+        }
+    }
+
+    private static void RequireWithin(int value, int minimum, string name, List<string> errors)
+    {
+        if (value < minimum || value > 100)
+        {
+            errors.Add($"{name} must be between {minimum} and 100.");
+        }
+    }
+
+    private static void RequireAtLeastOne(int value, string name, List<string> errors)
+    {
+        if (value < 1)
+        {
+            errors.Add($"{name} must be at least 1.");
+        }
     }
 
     /// <summary>

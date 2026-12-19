@@ -11,4 +11,5 @@ public sealed record SuspiciousSuffixSignal(
     DateTimeOffset DetectedAt,
     string Suffix,
     string? OldSuffix,
-    SuffixRules MatchedRules) : DetectionSignal(Path, DetectedAt);
+    SuffixRules MatchedRules,
+    string? OldPath = null) : DetectionSignal(Path, DetectedAt, OldPath);

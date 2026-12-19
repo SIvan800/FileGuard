@@ -8,7 +8,8 @@ namespace FileGuard.Cli.Hosting;
 
 /// <summary>
 /// The part of FileGuard that keeps running after startup is done. The .NET host starts it when Program.cs calls RunAsync,
-/// and stops it when the user presses Ctrl+C. It starts the three background loops (the dispatcher, the analyzer and the reconciliation scans),
+/// and stops it when the user presses Ctrl+C. It starts the four background loops (the dispatcher, the analyzer, the risk evaluator and the
+/// reconciliation scans),
 /// then the file system watchers, then asks for the first scan.
 /// The order matters: the loops are ready before the first event can arrive, and the watchers start before the startup scan,
 /// so a change made in between is seen by at least one of them and cannot fall into a gap.
@@ -18,6 +19,7 @@ public sealed class FileGuardHostedService(
     FileGuardSettings settings,
     EventDispatcher dispatcher,
     FileChangeAnalyzer analyzer,
+    RiskEvaluator riskEvaluator,
     ReconciliationService reconciliation,
     WatcherSource watchers,
     ReconciliationTrigger trigger,
@@ -29,6 +31,7 @@ public sealed class FileGuardHostedService(
         {
             Task.Run(() => dispatcher.RunAsync(stoppingToken), CancellationToken.None),
             Task.Run(() => analyzer.RunAsync(stoppingToken), CancellationToken.None),
+            Task.Run(() => riskEvaluator.RunAsync(stoppingToken), CancellationToken.None),
             Task.Run(() => reconciliation.RunAsync(stoppingToken), CancellationToken.None),
         };
 

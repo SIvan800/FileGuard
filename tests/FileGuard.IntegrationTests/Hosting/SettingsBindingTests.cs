@@ -111,6 +111,57 @@ public class SettingsBindingTests
         Assert.Equal(["Important-Notes.txt", "Meeting-Notes.txt"], settings.Canary.EffectiveFileNames);
     }
 
+    [Fact]
+    public void RiskSettingsInTheFile_AreBound()
+    {
+        var settings = Bind("""
+            { "FileGuard": { "Risk": {
+                "Window": "00:02:30", "EntropyIncreaseFilesForFullWeight": 7, "SuspiciousSuffixFilesForFullWeight": 4,
+                "ConsoleFilesShown": 3,
+                "Weights": { "ChangeRate": 10, "EntropyIncrease": 30, "SuspiciousSuffix": 25, "RansomNote": 5, "Canary": 40 },
+                "Thresholds": { "Info": 10, "Warning": 30, "Critical": 70 } } } }
+            """);
+
+        Assert.Equal(TimeSpan.FromSeconds(150), settings.Risk.Window);
+        Assert.Equal(7, settings.Risk.EntropyIncreaseFilesForFullWeight);
+        Assert.Equal(4, settings.Risk.SuspiciousSuffixFilesForFullWeight);
+        Assert.Equal(3, settings.Risk.ConsoleFilesShown);
+        Assert.Equal(10, settings.Risk.Weights.ChangeRate);
+        Assert.Equal(30, settings.Risk.Weights.EntropyIncrease);
+        Assert.Equal(25, settings.Risk.Weights.SuspiciousSuffix);
+        Assert.Equal(5, settings.Risk.Weights.RansomNote);
+        Assert.Equal(40, settings.Risk.Weights.Canary);
+        Assert.Equal(10, settings.Risk.Thresholds.Info);
+        Assert.Equal(30, settings.Risk.Thresholds.Warning);
+        Assert.Equal(70, settings.Risk.Thresholds.Critical);
+    }
+
+    [Fact]
+    public void WithoutARiskSection_ThePlaceholdersAreUsed()
+    {
+        var settings = Bind("""{ "FileGuard": { "MonitoredDirectories": [] } }""");
+
+        Assert.Equal(TimeSpan.FromMinutes(5), settings.Risk.Window);
+        Assert.Equal(5, settings.Risk.EntropyIncreaseFilesForFullWeight);
+        Assert.Equal(3, settings.Risk.SuspiciousSuffixFilesForFullWeight);
+        Assert.Equal(10, settings.Risk.ConsoleFilesShown);
+        Assert.Equal((20, 25, 20, 15, 20), (settings.Risk.Weights.ChangeRate, settings.Risk.Weights.EntropyIncrease, settings.Risk.Weights.SuspiciousSuffix, settings.Risk.Weights.RansomNote, settings.Risk.Weights.Canary));
+        Assert.Equal((15, 35, 60), (settings.Risk.Thresholds.Info, settings.Risk.Thresholds.Warning, settings.Risk.Thresholds.Critical));
+    }
+
+    [Fact]
+    public void ShippedAppSettings_HaveTheRiskPlaceholders()
+    {
+        var settings = Bind(ShippedAppSettings());
+
+        Assert.Equal(TimeSpan.FromMinutes(5), settings.Risk.Window);
+        Assert.Equal(5, settings.Risk.EntropyIncreaseFilesForFullWeight);
+        Assert.Equal(3, settings.Risk.SuspiciousSuffixFilesForFullWeight);
+        Assert.Equal(10, settings.Risk.ConsoleFilesShown);
+        Assert.Equal((20, 25, 20, 15, 20), (settings.Risk.Weights.ChangeRate, settings.Risk.Weights.EntropyIncrease, settings.Risk.Weights.SuspiciousSuffix, settings.Risk.Weights.RansomNote, settings.Risk.Weights.Canary));
+        Assert.Equal((15, 35, 60), (settings.Risk.Thresholds.Info, settings.Risk.Thresholds.Warning, settings.Risk.Thresholds.Critical));
+    }
+
     // The lists that were reviewed and approved. The shipped appsettings.json must contain exactly these, no more and no fewer.
     private static readonly string[] ApprovedSuffixes =
     [
