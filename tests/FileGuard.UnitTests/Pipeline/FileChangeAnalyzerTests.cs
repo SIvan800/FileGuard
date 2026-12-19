@@ -251,6 +251,17 @@ public class FileChangeAnalyzerTests
     }
 
     [Fact]
+    public async Task CanarySignal_IsLoggedAsAWarning_ThatSaysWhatHappenedToTheFile()
+    {
+        _detectors.Add(new FixedDetector(change => [new CanarySignal(change.Path, change.DetectedAt, change.Type, change.OldPath)]));
+        _reader.Returns(Doc, Ok("BBB"));
+
+        await RunUntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Warning")));
+
+        Assert.Contains($"Warning: Canary file modified: {Doc}", _logger.Messages);
+    }
+
+    [Fact]
     public async Task ChangeWithoutSignals_LogsOnlyTheChange()
     {
         _detectors.Add(new FixedDetector(_ => []));

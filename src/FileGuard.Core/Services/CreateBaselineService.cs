@@ -9,6 +9,7 @@ namespace FileGuard.Core.Services;
 /// StartupRunner triggers it, when no baseline exists yet or when the user starts FileGuard with --rebaseline.
 /// It contains no disk code of its own, and it does not save the result; keeping the baseline is IBaselineStore's job.
 /// A file that cannot be read is recorded together with the reason, so one problem file never blocks the snapshot.
+/// The canary files, which are planted just before the snapshot, are ordinary files to it except that their entries are flagged.
 /// </summary>
 public sealed class CreateBaselineService(
     IFileEnumerator fileEnumerator,
@@ -20,8 +21,13 @@ public sealed class CreateBaselineService(
     /// </summary>
     /// <param name="monitoredDirectories">The directories from appsettings.json. They are also stored in the baseline,
     /// so a later run can tell whether the configuration changed.</param>
-    public async Task<Baseline> CreateAsync(IReadOnlyList<string> monitoredDirectories, CancellationToken cancellationToken = default)
+    /// <param name="canaryPaths">The canary files that were planted before this snapshot; their entries are flagged as canaries.</param>
+    public async Task<Baseline> CreateAsync(
+        IReadOnlyList<string> monitoredDirectories,
+        IReadOnlyCollection<string> canaryPaths,
+        CancellationToken cancellationToken = default)
     {
+        var canaries = new HashSet<string>(canaryPaths, StringComparer.OrdinalIgnoreCase);
         var scan = fileEnumerator.Enumerate(monitoredDirectories);
         var entries = new List<BaselineEntry>(scan.Files.Count);
 
@@ -37,7 +43,7 @@ public sealed class CreateBaselineService(
                 continue;
             }
 
-            entries.Add(ToEntry(file, result));
+            entries.Add(ToEntry(file, result, canaries.Contains(file.Path)));
         }
 
         return new Baseline(
@@ -47,7 +53,7 @@ public sealed class CreateBaselineService(
             scan.UnreadableDirectories);
     }
 
-    private static BaselineEntry ToEntry(FileMetadata file, FileReadResult result)
+    private static BaselineEntry ToEntry(FileMetadata file, FileReadResult result, bool isCanary)
     {
         var suffix = Path.GetExtension(file.Path).ToLowerInvariant(); // .NET calls the suffix "extension"
         var fingerprint = result.Fingerprint;
@@ -59,6 +65,7 @@ public sealed class CreateBaselineService(
             file.LastWriteTimeUtc,
             result.Status,
             fingerprint?.Sha256,
-            fingerprint?.Entropy);
+            fingerprint?.Entropy,
+            isCanary);
     }
 }

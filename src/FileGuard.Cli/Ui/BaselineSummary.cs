@@ -43,6 +43,7 @@ public static class BaselineSummary
         output.WriteLine($"Fingerprinted      : {fingerprinted.Count}");
         output.WriteLine($"Unreadable files   : {unreadable.Count}");
         output.WriteLine($"Unreadable directories : {baseline.UnreadableDirectories.Count}");
+        output.WriteLine($"Canary files       : {entries.Count(e => e.IsCanary)}");
 
         WriteSuffixes(entries, output);
         WriteHighestEntropy(fingerprinted, output);

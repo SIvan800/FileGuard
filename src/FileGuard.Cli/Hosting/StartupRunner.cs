@@ -8,8 +8,9 @@ namespace FileGuard.Cli.Hosting;
 /// <summary>
 /// The conductor of FileGuard's startup. It runs the startup steps in a fixed order and decides what happens at each one,
 /// but does no real work itself: it asks SettingsValidator whether the settings make sense, IDirectoryPermissionsValidator
-/// whether the directories can be used, IBaselineStore whether a baseline was already saved, ICreateBaselineService to take a new
-/// snapshot, and BaselineSummary to show the result.
+/// whether the directories can be used, IBaselineStore whether a baseline was already saved, ICanaryService to place the decoy files,
+/// ICreateBaselineService to take a new snapshot, and BaselineSummary to show the result.
+/// It also runs the one maintenance command that needs the same checks, --restore-canaries (RestoreCanariesAsync).
 /// It only knows these components through their interfaces; which real classes are used is decided in AddFileGuard.
 /// Program.cs starts it once, when FileGuard launches. Each step runs only if the previous one succeeded;
 /// a failing step prints all of its problems and stops FileGuard with exit code 1.
@@ -19,6 +20,7 @@ public sealed class StartupRunner(
     FileGuardSettings settings,
     IDirectoryPermissionsValidator directoryPermissionsValidator,
     IBaselineStore baselineStore,
+    ICanaryService canaryService,
     ICreateBaselineService createBaseline)
 {
     /// <summary>
@@ -75,14 +77,86 @@ public sealed class StartupRunner(
             }
         }
 
-        // Step 4: no baseline yet (or a new one was requested): take the snapshot, keep it, and show what it contains.
+        // Step 4: no baseline yet (or a new one was requested): place the canary files, take the snapshot (which includes them,
+        // flagged), keep it, and show what it contains. Canaries are only ever placed here, and by --restore-canaries on request.
+        output.WriteLine("Placing the canary files...");
+        var planting = await canaryService.PlantAsync(settings.MonitoredDirectories, cancellationToken);
+        if (planting.Problems.Count > 0)
+        {
+            return Stop(output, "FileGuard cannot place its canary files:", planting.Problems);
+        }
+
+        output.WriteLine($"Canary files: {planting.Created} created, {planting.Kept} already in place.");
+
         output.WriteLine("Scanning the monitored directories and building the baseline...");
-        var baseline = await createBaseline.CreateAsync(settings.MonitoredDirectories, cancellationToken);
+        var baseline = await createBaseline.CreateAsync(settings.MonitoredDirectories, planting.CanaryPaths, cancellationToken);
         await baselineStore.SaveAsync(baseline, cancellationToken);
 
         output.WriteLine("Baseline created and saved.");
         BaselineSummary.Write(baseline, baselineStore.Location, output);
         return new StartupResult(Success, baseline);
+    }
+
+    /// <summary>
+    /// The --restore-canaries command: writes the canary files of the saved baseline again where they are missing or have been changed,
+    /// then stops (it does not start the monitoring). It runs the same checks as a normal start and needs a baseline for the configured
+    /// directories, because the baseline is what says which files are canaries. The baseline itself is not changed: a restored canary has
+    /// exactly the content the baseline recorded, so a FileGuard that is running at the same time, or the next start, finds nothing to report.
+    /// </summary>
+    /// <param name="output">Where all messages are written.</param>
+    /// <param name="cancellationToken">Cancelled when the user presses Ctrl+C.</param>
+    public async Task<StartupResult> RestoreCanariesAsync(TextWriter output, CancellationToken cancellationToken = default)
+    {
+        var settingProblems = SettingsValidator.Validate(settings);
+        if (settingProblems.Count > 0)
+        {
+            return Stop(output, "The settings in appsettings.json are not valid:", settingProblems);
+        }
+
+        var directoryProblems = directoryPermissionsValidator.Validate(settings);
+        if (directoryProblems.Count > 0)
+        {
+            return Stop(output, "FileGuard cannot use these directories:", directoryProblems);
+        }
+
+        var existing = await TryLoadAsync(output, cancellationToken);
+        if (existing.Failed)
+        {
+            return new StartupResult(Failure);
+        }
+
+        if (existing.Baseline is null)
+        {
+            output.WriteLine("Error: there is no baseline yet, so there are no canary files to restore. Run FileGuard once without options to create the baseline and the canary files.");
+            return new StartupResult(Failure);
+        }
+
+        if (HasDifferentDirectories(existing.Baseline, output))
+        {
+            return new StartupResult(Failure);
+        }
+
+        if (!existing.Baseline.Entries.Any(e => e.IsCanary))
+        {
+            output.WriteLine("This baseline has no canary files. Run FileGuard with --rebaseline to place them.");
+            return new StartupResult(Failure);
+        }
+
+        var restoration = await canaryService.RestoreAsync(existing.Baseline, cancellationToken);
+
+        foreach (var path in restoration.Restored)
+        {
+            output.WriteLine($"Restored canary file: {path}");
+        }
+
+        output.WriteLine($"Canary files restored: {restoration.Restored.Count}. Already intact: {restoration.Intact}.");
+
+        if (restoration.Problems.Count > 0)
+        {
+            return Stop(output, "Some canary files could not be restored:", restoration.Problems);
+        }
+
+        return new StartupResult(Success);
     }
 
     /// <summary>
@@ -113,22 +187,44 @@ public sealed class StartupRunner(
     /// </summary>
     private StartupResult UseExisting(Baseline existing, TextWriter output)
     {
-        if (!DirectoryPaths.SameSet(existing.MonitoredDirectories, settings.MonitoredDirectories))
+        if (HasDifferentDirectories(existing, output))
         {
-            output.WriteLine("Error: the existing baseline was created for different monitored directories:");
-            foreach (var directory in existing.MonitoredDirectories)
-            {
-                output.WriteLine($"  {directory}");
-            }
-
-            output.WriteLine($"Baseline file: {baselineStore.Location}");
-            output.WriteLine("Run FileGuard with --rebaseline to create a new baseline for the directories in appsettings.json.");
             return new StartupResult(Failure);
         }
 
         output.WriteLine("Existing baseline loaded. Run FileGuard with --rebaseline to build a new one.");
         BaselineSummary.Write(existing, baselineStore.Location, output);
+
+        // Canaries are never placed at a normal start (that would hide tampering that happened while FileGuard was off),
+        // so a baseline from before canaries existed stays without them until the user asks.
+        if (!existing.Entries.Any(e => e.IsCanary))
+        {
+            output.WriteLine();
+            output.WriteLine("Note: this baseline has no canary files. Run FileGuard with --rebaseline to place them.");
+        }
+
         return new StartupResult(Success, existing);
+    }
+
+    /// <summary>
+    /// True (after printing why) when the saved baseline belongs to other directories than the ones configured now.
+    /// </summary>
+    private bool HasDifferentDirectories(Baseline existing, TextWriter output)
+    {
+        if (DirectoryPaths.SameSet(existing.MonitoredDirectories, settings.MonitoredDirectories))
+        {
+            return false;
+        }
+
+        output.WriteLine("Error: the existing baseline was created for different monitored directories:");
+        foreach (var directory in existing.MonitoredDirectories)
+        {
+            output.WriteLine($"  {directory}");
+        }
+
+        output.WriteLine($"Baseline file: {baselineStore.Location}");
+        output.WriteLine("Run FileGuard with --rebaseline to create a new baseline for the directories in appsettings.json.");
+        return true;
     }
 
     /// <summary>

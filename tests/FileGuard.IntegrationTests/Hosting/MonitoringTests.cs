@@ -321,6 +321,121 @@ public sealed class MonitoringTests : IAsyncDisposable
         await Eventually.TrueAsync(() => _log.Contains($"Warning: Ransom-note-like file name: {note}"), "a ransom note warning");
     }
 
+    // ---- canary files: the first run places them, and from then on any change to one of them is reported
+
+    private string CanaryPath(string name = "Important-Notes.txt") => _temp.Combine($@"monitored\{name}");
+
+    [Fact]
+    public async Task CanaryOverwrittenWithRandomBytes_RaisesACanaryWarning_AndAnEntropyWarning()
+    {
+        _temp.CreateFile(@"monitored\report.txt", Document(5_000));
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+        var canary = CanaryPath();
+        Assert.True(File.Exists(canary), "the first run places the canary");
+
+        await File.WriteAllBytesAsync(canary, System.Security.Cryptography.RandomNumberGenerator.GetBytes(CanaryContent.Bytes.Length));
+
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file modified: {canary}"), "a canary warning for the encrypted canary");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {canary}"), "an entropy warning for the encrypted canary");
+    }
+
+    [Fact]
+    public async Task DeletedCanary_RaisesACanaryWarning()
+    {
+        _temp.CreateDirectory("monitored");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+        var canary = CanaryPath("Meeting-Notes.txt");
+
+        File.Delete(canary);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file deleted: {canary}"), "a canary warning for the deleted canary");
+    }
+
+    [Fact]
+    public async Task RenamedCanary_RaisesACanaryWarning_AndASuffixWarning()
+    {
+        _temp.CreateDirectory("monitored");
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        settings.Detection.SuspiciousSuffixes = [".locked"];
+        var startup = await TakeBaselineAsync(settings);
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+        var canary = CanaryPath();
+        var renamed = canary + ".locked";
+
+        File.Move(canary, renamed);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file renamed: {canary} -> {renamed}"), "a canary warning for the renamed canary");
+        await Eventually.TrueAsync(() => _log.Contains("Warning: Suspicious suffix:") && _log.Contains(renamed), "a suffix warning for the renamed canary");
+    }
+
+    [Fact]
+    public async Task CanaryDeletedWhileFileGuardWasNotRunning_IsFoundByTheStartupScan()
+    {
+        _temp.CreateDirectory("monitored");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        var canary = CanaryPath();
+
+        File.Delete(canary); // FileGuard is "off"
+        await StartMonitoringAsync(startup);
+
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file deleted: {canary}"), "the startup scan to find the missing canary");
+    }
+
+    [Fact]
+    public async Task RestoredCanary_IsNotReported_WhenFileGuardIsStartedAgain()
+    {
+        _temp.CreateDirectory("monitored");
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        var startup = await TakeBaselineAsync(settings);
+        var canary = CanaryPath();
+        var other = CanaryPath("Meeting-Notes.txt");
+        await File.WriteAllBytesAsync(canary, System.Security.Cryptography.RandomNumberGenerator.GetBytes(3000));
+        File.Delete(other);
+
+        var restore = await _services!.GetRequiredService<StartupRunner>().RestoreCanariesAsync(new StringWriter(), CancellationToken.None);
+        Assert.Equal(StartupRunner.Success, restore.ExitCode);
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        Assert.False(_log.Contains("Canary file"), "a canary that matches its baseline again is not a change");
+    }
+
+    [Fact]
+    public async Task OrdinaryEditToAFile_RaisesNoCanaryWarning_AndTheCanariesStayIntact()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", Document(5_000));
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        await File.WriteAllTextAsync(file, Document(5_500));
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "the edit to be reported");
+
+        await Eventually.StaysFalseAsync(() => _log.Contains("Canary file"), TimeSpan.FromSeconds(1), "an ordinary edit is not a canary event");
+        Assert.Equal(CanaryContent.Bytes.ToArray(), await File.ReadAllBytesAsync(CanaryPath()));
+        Assert.Equal(CanaryContent.Bytes.ToArray(), await File.ReadAllBytesAsync(CanaryPath("Meeting-Notes.txt")));
+    }
+
+    [Fact]
+    public async Task MonitoringItself_NeverWritesOrRecreatesACanary()
+    {
+        _temp.CreateDirectory("monitored");
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+        var canary = CanaryPath();
+
+        File.Delete(canary);
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file deleted: {canary}"), "the deletion to be reported");
+
+        await Eventually.StaysFalseAsync(() => File.Exists(canary), TimeSpan.FromSeconds(1.5), "FileGuard must not hide a deleted canary by re-creating it");
+    }
+
     [Fact]
     public async Task OrdinaryActivity_RaisesNoFileActivityWarning()
     {

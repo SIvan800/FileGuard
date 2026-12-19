@@ -38,6 +38,7 @@ public class BaselineFileDto
             ReadStatus = e.ReadStatus,
             Sha256 = e.Sha256,
             Entropy = e.Entropy,
+            IsCanary = e.IsCanary,
         })],
         UnreadableDirectories = [.. baseline.UnreadableDirectories.Select(f => new UnreadableDirectoryDto { Path = f.Path, Reason = f.Reason })],
     };
@@ -56,7 +57,8 @@ public class BaselineFileDto
             e.LastWriteTimeUtc,
             e.ReadStatus,
             e.Sha256,
-            e.Entropy))],
+            e.Entropy,
+            e.IsCanary))],
         [.. (UnreadableDirectories ?? []).Select(f => new UnreadableDirectory(f.Path ?? "", f.Reason ?? ""))]);
 }
 
@@ -84,6 +86,13 @@ public class BaselineEntryDto
     public string? Sha256 { get; set; }
 
     public double? Entropy { get; set; }
+
+    /// <summary>
+    /// True for the canary files that FileGuard planted. It is written only when true, so the entries of ordinary files look exactly as they did
+    /// before canaries existed, and a baseline file from before canaries (which has no such field) loads with false.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsCanary { get; set; }
 }
 
 /// <summary>

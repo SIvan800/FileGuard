@@ -155,7 +155,16 @@ public sealed class FileChangeAnalyzer(
             $"Entropy increase: {s.Path} ({s.BaselineEntropy:F2} -> {s.CurrentEntropy:F2} bits per byte, +{s.Increase:F2})"),
         SuspiciousSuffixSignal s => $"Suspicious suffix: {s.Path} ({DescribeSuffix(s)})",
         RansomNoteSignal s => $"Ransom-note-like file name: {s.Path} (matches '{s.Pattern}')",
+        CanarySignal s => DescribeCanary(s),
         _ => $"{signal.GetType().Name}: {signal.Path}",
+    };
+
+    private static string DescribeCanary(CanarySignal signal) => signal.Type switch
+    {
+        ChangeType.Renamed => $"Canary file renamed: {signal.OldPath} -> {signal.Path}",
+        ChangeType.Deleted => $"Canary file deleted: {signal.Path}",
+        ChangeType.Created => $"Canary file replaced with different content: {signal.Path}",
+        _ => $"Canary file modified: {signal.Path}",
     };
 
     private static string DescribeSuffix(SuspiciousSuffixSignal signal)

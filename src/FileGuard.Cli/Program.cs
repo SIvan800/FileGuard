@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 
 // The entry point of FileGuard. It reads the user's settings, connects the components (see ServiceCollectionExtensions),
 // runs StartupRunner (checks and baseline), and then keeps FileGuard running as the live monitor until the user presses Ctrl+C.
+// Two options change what a start does: --rebaseline replaces the saved baseline, and --restore-canaries repairs the canary files and exits.
 // The returned number is the program's exit code.
 
 // Load the configuration. appsettings.json is looked up next to the program, so it is found wherever FileGuard is started from.
@@ -58,9 +59,23 @@ Console.CancelKeyPress += (_, e) =>
 };
 
 var rebaseline = args.Contains("--rebaseline", StringComparer.OrdinalIgnoreCase);
+var restoreCanaries = args.Contains("--restore-canaries", StringComparer.OrdinalIgnoreCase);
+
+if (rebaseline && restoreCanaries)
+{
+    Console.WriteLine("Use either --rebaseline or --restore-canaries, not both. --rebaseline already places the canary files again.");
+    return StartupRunner.Failure;
+}
 
 try
 {
+    // --restore-canaries writes the damaged canary files again and exits; it does not start the monitoring.
+    if (restoreCanaries)
+    {
+        var restored = await host.Services.GetRequiredService<StartupRunner>().RestoreCanariesAsync(Console.Out, cancellation.Token);
+        return restored.ExitCode;
+    }
+
     var startup = await host.Services.GetRequiredService<StartupRunner>().RunAsync(rebaseline, Console.Out, cancellation.Token);
     if (startup.ExitCode != StartupRunner.Success)
     {

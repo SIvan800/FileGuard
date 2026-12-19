@@ -336,4 +336,67 @@ public class SettingsValidatorTests
         Assert.Contains(errors, e => e.Contains("Rules[0]:Window"));
         Assert.Contains(errors, e => e.Contains("Rules[1]:Threshold"));
     }
+
+    [Fact]
+    public void DefaultCanaryNames_AreValid_AndAreTwoOrdinaryLookingFileNames()
+    {
+        var settings = Settings(@"C:\Test");
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+        Assert.Equal(["Important-Notes.txt", "Meeting-Notes.txt"], settings.Canary.EffectiveFileNames);
+        Assert.DoesNotContain(settings.Canary.EffectiveFileNames, n => n.Contains("canary", StringComparison.OrdinalIgnoreCase) || n.Contains("fileguard", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ConfiguredCanaryNames_ReplaceTheDefaults_InsteadOfBeingAddedToThem()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Canary.FileNames = ["Budget-Draft.txt"];
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+        Assert.Equal(["Budget-Draft.txt"], settings.Canary.EffectiveFileNames);
+    }
+
+    [Fact]
+    public void NoCanaryNames_IsAnError()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Canary.FileNames = [];
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("Canary:FileNames", error);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData(" notes.txt")]
+    [InlineData("notes.txt ")]
+    [InlineData("notes.")]
+    [InlineData(@"sub\notes.txt")]
+    [InlineData("sub/notes.txt")]
+    [InlineData(@"C:\notes.txt")]
+    [InlineData("notes?.txt")]
+    [InlineData("*.txt")]
+    public void CanaryNameThatIsNotAPlainFileName_IsAnError(string name)
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Canary.FileNames = ["Good-Name.txt", name];
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("Canary:FileNames[1]", error);
+    }
+
+    [Fact]
+    public void CanaryNamesThatDifferOnlyInCase_AreDuplicates()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Canary.FileNames = ["Notes.txt", "NOTES.TXT"];
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("Canary:FileNames[1]", error);
+        Assert.Contains("more than once", error);
+    }
 }
