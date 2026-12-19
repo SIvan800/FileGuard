@@ -338,6 +338,90 @@ public class SettingsValidatorTests
     }
 
     [Fact]
+    public void DefaultRiskSettings_AreValid_AndArePlaceholders()
+    {
+        var settings = Settings(@"C:\Test");
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+        Assert.Equal(TimeSpan.FromMinutes(5), settings.Risk.Window);
+        Assert.Equal(20, settings.Risk.Weights.ChangeRate);
+        Assert.Equal(25, settings.Risk.Weights.EntropyIncrease);
+        Assert.Equal(20, settings.Risk.Weights.SuspiciousSuffix);
+        Assert.Equal(15, settings.Risk.Weights.RansomNote);
+        Assert.Equal(20, settings.Risk.Weights.Canary);
+        Assert.Equal(5, settings.Risk.EntropyIncreaseFilesForFullWeight);
+        Assert.Equal(3, settings.Risk.SuspiciousSuffixFilesForFullWeight);
+        Assert.Equal((15, 35, 60), (settings.Risk.Thresholds.Info, settings.Risk.Thresholds.Warning, settings.Risk.Thresholds.Critical));
+        Assert.Equal(10, settings.Risk.ConsoleFilesShown);
+    }
+
+    [Theory]
+    [InlineData("Risk:Window")]
+    [InlineData("Risk:EntropyIncreaseFilesForFullWeight")]
+    [InlineData("Risk:SuspiciousSuffixFilesForFullWeight")]
+    [InlineData("Risk:ConsoleFilesShown")]
+    public void RiskValueOfZeroOrLess_IsAnError_ThatNamesTheSetting(string name)
+    {
+        var settings = Settings(@"C:\Test");
+        switch (name)
+        {
+            case "Risk:Window": settings.Risk.Window = TimeSpan.Zero; break;
+            case "Risk:EntropyIncreaseFilesForFullWeight": settings.Risk.EntropyIncreaseFilesForFullWeight = 0; break;
+            case "Risk:SuspiciousSuffixFilesForFullWeight": settings.Risk.SuspiciousSuffixFilesForFullWeight = -1; break;
+            default: settings.Risk.ConsoleFilesShown = 0; break;
+        }
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains(name, error);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(101)]
+    public void ARiskWeightOutsideZeroToOneHundred_IsAnError(int weight)
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Risk.Weights.Canary = weight;
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("Risk:Weights:Canary", error);
+    }
+
+    [Fact]
+    public void ARiskWeightOfZero_IsValid_ItTurnsTheTypeOff()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Risk.Weights.ChangeRate = 0;
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+    }
+
+    [Theory]
+    [InlineData(0, 35, 60, "Risk:Thresholds:Info")]
+    [InlineData(15, 101, 102, "Risk:Thresholds:Warning")]
+    [InlineData(15, 35, 0, "Risk:Thresholds:Critical")]
+    public void AThresholdOutsideOneToOneHundred_IsAnError(int info, int warning, int critical, string expectedName)
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Risk.Thresholds = new RiskThresholds { Info = info, Warning = warning, Critical = critical };
+
+        Assert.Contains(SettingsValidator.Validate(settings), e => e.Contains(expectedName));
+    }
+
+    [Theory]
+    [InlineData(35, 35, 60, "Risk:Thresholds:Warning must be higher")]
+    [InlineData(40, 35, 60, "Risk:Thresholds:Warning must be higher")]
+    [InlineData(15, 60, 60, "Risk:Thresholds:Critical must be higher")]
+    [InlineData(15, 70, 60, "Risk:Thresholds:Critical must be higher")]
+    public void ThresholdsThatDoNotRise_AreAnError(int info, int warning, int critical, string expected)
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Risk.Thresholds = new RiskThresholds { Info = info, Warning = warning, Critical = critical };
+
+        Assert.Contains(SettingsValidator.Validate(settings), e => e.Contains(expected));
+    }
+
+    [Fact]
     public void DefaultCanaryNames_AreValid_AndAreTwoOrdinaryLookingFileNames()
     {
         var settings = Settings(@"C:\Test");

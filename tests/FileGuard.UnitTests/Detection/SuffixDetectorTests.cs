@@ -50,6 +50,15 @@ public class SuffixDetectorTests
     }
 
     [Fact]
+    public void Signal_CarriesTheOldPathOfARename()
+    {
+        var signal = Assert.Single(_detector.Inspect(Renamed(Doc, Doc + ".locked", Content, Content)));
+
+        Assert.Equal(Doc, signal.OldPath);
+        Assert.Null(Assert.Single(_detector.Inspect(Created(@"C:\Docs\a.locked", Content))).OldPath);
+    }
+
+    [Fact]
     public void KnownFileRenamedToAnotherSuffix_IsReportedAsAChangedSuffix()
     {
         var signal = Assert.IsType<SuspiciousSuffixSignal>(

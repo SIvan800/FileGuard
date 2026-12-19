@@ -1,5 +1,7 @@
 using FileGuard.Cli.Composition;
 using FileGuard.Cli.Hosting;
+using FileGuard.Core.Interfaces;
+using FileGuard.Core.Models;
 using FileGuard.Core.Services;
 using FileGuard.Core.Settings;
 using FileGuard.IntegrationTests.Support;
@@ -18,6 +20,7 @@ public sealed class MonitoringTests : IAsyncDisposable
 {
     private readonly TempDirectory _temp = new();
     private readonly CapturingLoggerProvider _log = new();
+    private readonly CollectingAlertSink _alerts = new();
     private ServiceProvider? _services;
     private IHostedService? _monitor;
 
@@ -47,6 +50,7 @@ public sealed class MonitoringTests : IAsyncDisposable
         _services = new ServiceCollection()
             .AddLogging(builder => builder.AddProvider(_log).SetMinimumLevel(LogLevel.Debug))
             .AddFileGuard(settings)
+            .AddSingleton<IAlertSink>(_alerts) // next to the console and the log file, so a test can see what the user was told
             .BuildServiceProvider();
 
         var result = await _services.GetRequiredService<StartupRunner>().RunAsync(false, new StringWriter());
@@ -434,6 +438,127 @@ public sealed class MonitoringTests : IAsyncDisposable
         await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file deleted: {canary}"), "the deletion to be reported");
 
         await Eventually.StaysFalseAsync(() => File.Exists(canary), TimeSpan.FromSeconds(1.5), "FileGuard must not hide a deleted canary by re-creating it");
+    }
+
+    // ---- the risk score: the signals above are weighed together and the user is alerted
+
+    [Fact]
+    public async Task SixFilesEncryptedAndRenamed_RaiseAWarningAlert_ThatCountsEachFileOnce()
+    {
+        var originals = Enumerable.Range(1, 6).Select(n => _temp.CreateFile($@"monitored\budget{n}.txt", Document(20_000))).ToList();
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        settings.Detection.SuspiciousSuffixes = [".locked"];
+        settings.Reconciliation.MetadataScanInterval = TimeSpan.FromMinutes(30); // the watcher alone reports these changes, so a scan cannot split a rename
+        var startup = await TakeBaselineAsync(settings);
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        // What ransomware does to each file: encrypt the content, then rename it. Each step waits for its report.
+        foreach (var original in originals)
+        {
+            await File.WriteAllBytesAsync(original, System.Security.Cryptography.RandomNumberGenerator.GetBytes(20_000));
+            await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {original}"), "an entropy warning for the encrypted file");
+
+            var renamed = original + ".locked";
+            File.Move(original, renamed);
+            await Eventually.TrueAsync(() => _log.Contains($"Warning: Suspicious suffix: {renamed}"), "a suffix warning for the renamed file");
+        }
+
+        await Eventually.TrueAsync(() => _alerts.Alerts.Any(a => a.Severity == Severity.Warning), "a Warning alert");
+        var warning = _alerts.Alerts.First(a => a.Severity == Severity.Warning);
+        // Entropy (5 files for its full 25 points) and suffix (3 files for its full 20) can earn 45 together, which is a Warning and never Critical.
+        // Each file is listed once, under its latest name: a file that was encrypted and then renamed is one file, not two. Without the link
+        // between the old and the new name, the two indicators would list different paths for the same files.
+        var entropy = warning.Assessment.Indicators.Single(i => i.Type == IndicatorType.EntropyIncrease);
+        var suffix = warning.Assessment.Indicators.Single(i => i.Type == IndicatorType.SuspiciousSuffix);
+        var affected = warning.Assessment.AffectedFiles;
+        Assert.Equal(affected.Count, affected.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.Equal(Math.Max(entropy.DistinctFiles, suffix.DistinctFiles), affected.Count);
+        Assert.DoesNotContain(affected, path => affected.Contains(path + ".locked", StringComparer.OrdinalIgnoreCase));
+
+        await Eventually.StaysFalseAsync(() => _alerts.Alerts.Any(a => a.Severity == Severity.Critical), TimeSpan.FromSeconds(1.5), "no Critical alert");
+        Assert.Equal(Severity.Warning, _alerts.Alerts[^1].Severity);
+    }
+
+    [Fact]
+    public async Task ADeletedCanary_RaisesAnInfoAlert_ThatNamesIt_AndTheAlertIsInTheLogFile()
+    {
+        _temp.CreateDirectory("monitored");
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        var startup = await TakeBaselineAsync(settings);
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+        var canary = CanaryPath();
+
+        File.Delete(canary);
+
+        await Eventually.TrueAsync(() => _alerts.Alerts.Count == 1, "an alert for the deleted canary");
+        var alert = _alerts.Alerts[0];
+        Assert.Equal(Severity.Info, alert.Severity); // a canary alone earns its weight of 20 points, which is above Info (15) and below Warning (35)
+        Assert.Equal(20, alert.Assessment.Score);
+        Assert.Equal([canary], alert.Assessment.AffectedFiles);
+        Assert.Contains(alert.Assessment.Indicators, i => i.Type == IndicatorType.Canary && i.Points == 20);
+
+        var logFile = Path.Combine(settings.BaselineDirectory, "alerts.jsonl");
+        await Eventually.TrueAsync(() => File.Exists(logFile) && File.ReadAllText(logFile).Contains(canary.Replace(@"\", @"\\")), "the alert in alerts.jsonl");
+    }
+
+    [Fact]
+    public async Task ACanaryThatIsEncrypted_TogetherWithARateBurst_RaisesAWarningAlert()
+    {
+        _temp.CreateDirectory("monitored");
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        settings.FileActivity.Rules = [new FileActivityRule { Window = TimeSpan.FromSeconds(10), Threshold = 6 }];
+        var startup = await TakeBaselineAsync(settings);
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        await File.WriteAllBytesAsync(CanaryPath(), System.Security.Cryptography.RandomNumberGenerator.GetBytes(CanaryContent.Bytes.Length));
+        for (var i = 0; i < 8; i++)
+        {
+            _temp.CreateFile($@"monitored\burst{i}.txt", $"file number {i}");
+        }
+
+        // Canary (20) and change rate (20) together are 40 points, which is a Warning.
+        await Eventually.TrueAsync(() => _alerts.Alerts.Any(a => a.Severity >= Severity.Warning), "a Warning alert");
+        var warning = _alerts.Alerts.First(a => a.Severity >= Severity.Warning);
+        Assert.Contains(warning.Assessment.Indicators, i => i.Type == IndicatorType.Canary && i.Points > 0);
+        Assert.Contains(warning.Assessment.Indicators, i => i.Type == IndicatorType.ChangeRate && i.Points > 0);
+        Assert.True(warning.Assessment.Score >= 40);
+    }
+
+    [Fact]
+    public async Task ABurstOfNewFilesAlone_RaisesOnlyAnInfoAlert()
+    {
+        _temp.CreateDirectory("monitored");
+        var settings = SettingsFor(_temp.Combine("monitored"));
+        settings.FileActivity.Rules = [new FileActivityRule { Window = TimeSpan.FromSeconds(10), Threshold = 6 }];
+        var startup = await TakeBaselineAsync(settings);
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        for (var i = 0; i < 8; i++)
+        {
+            _temp.CreateFile($@"monitored\burst{i}.txt", $"file number {i}");
+        }
+
+        await Eventually.TrueAsync(() => _alerts.Alerts.Count >= 1, "an alert for the burst");
+        await Eventually.StaysFalseAsync(() => _alerts.Alerts.Any(a => a.Severity != Severity.Info), TimeSpan.FromSeconds(1.5), "a burst alone is only a notice");
+        Assert.Contains(_alerts.Alerts[0].Assessment.Indicators, i => i.Type == IndicatorType.ChangeRate);
+    }
+
+    [Fact]
+    public async Task OrdinaryEdits_RaiseNoAlert()
+    {
+        var file = _temp.CreateFile(@"monitored\report.txt", Document(20_000));
+        var startup = await TakeBaselineAsync(SettingsFor(_temp.Combine("monitored")));
+        await StartMonitoringAsync(startup);
+        await WaitForStartupToSettleAsync();
+
+        await File.WriteAllTextAsync(file, Document(20_500));
+        await Eventually.TrueAsync(() => _log.Contains($"Modified: {file}"), "the edit to be reported");
+
+        await Eventually.StaysFalseAsync(() => _alerts.Alerts.Count > 0, TimeSpan.FromSeconds(1.5), "an ordinary edit is not an incident");
     }
 
     [Fact]

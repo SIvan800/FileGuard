@@ -6,4 +6,5 @@ namespace FileGuard.Core.Models;
 public sealed record RansomNoteSignal(
     string Path,
     DateTimeOffset DetectedAt,
-    string Pattern) : DetectionSignal(Path, DetectedAt);
+    string Pattern,
+    string? OldPath = null) : DetectionSignal(Path, DetectedAt, OldPath);

@@ -1,9 +1,11 @@
 using FileGuard.Cli.Hosting;
+using FileGuard.Cli.Ui;
 using FileGuard.Core.Detection;
 using FileGuard.Core.Interfaces;
 using FileGuard.Core.Pipeline;
 using FileGuard.Core.Services;
 using FileGuard.Core.Settings;
+using FileGuard.Infrastructure.Alerts;
 using FileGuard.Infrastructure.FileSystem;
 using FileGuard.Infrastructure.Persistence;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,6 +63,16 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IFileChangeDetector, SuffixDetector>();
         services.AddSingleton<IFileChangeDetector, RansomNoteDetector>();
         services.AddSingleton<IFileChangeDetector, CanaryDetector>();
+
+        // The risk score: signals from the activity monitor and the detectors meet in the SignalQueue, and the evaluator weighs them
+        // and hands every alert to all the alert outputs (the console and the alert log).
+        services.AddSingleton(settings.Risk);
+        services.AddSingleton<SignalQueue>();
+        services.AddSingleton<RiskScorer>();
+        services.AddSingleton<IAlertSink>(_ => new ConsoleAlertSink(Console.Out, settings.Risk.ConsoleFilesShown));
+        services.AddSingleton<IAlertSink>(_ => new JsonLinesAlertLog(settings.BaselineDirectory));
+        services.AddSingleton<RiskEvaluator>();
+
         services.AddSingleton<EventDispatcher>();
         services.AddSingleton<FileChangeAnalyzer>();
         services.AddSingleton<ReconciliationService>();

@@ -1,0 +1,337 @@
+using FileGuard.Core.Detection;
+using FileGuard.Core.Models;
+using FileGuard.Core.Pipeline;
+using FileGuard.Core.Settings;
+using FileGuard.UnitTests.Fakes;
+using static FileGuard.UnitTests.Fakes.DetectionTestData;
+
+namespace FileGuard.UnitTests.Pipeline;
+
+/// <summary>
+/// The evaluator's memory and its decisions, tested on synthetic timelines: signals are given the times they would have had,
+/// and nothing depends on the real clock. The settings are the shipped placeholders: a 5-minute window, weights of 20 (change rate),
+/// 25 (entropy, full at 5 files), 20 (suffix, full at 3 files), 15 (ransom note) and 20 (canary), thresholds 15 (Info), 35 (Warning), 60 (Critical).
+/// </summary>
+public class RiskEvaluatorTests
+{
+    private readonly RiskSettings _settings = new();
+    private readonly SignalQueue _queue = new();
+    private readonly CollectingAlertSink _sink = new();
+    private readonly ListLogger<RiskEvaluator> _logger = new();
+    private readonly RiskEvaluator _evaluator;
+
+    public RiskEvaluatorTests()
+    {
+        _evaluator = new RiskEvaluator(_queue, new RiskScorer(_settings), _settings, [_sink], _logger);
+    }
+
+    private static DateTimeOffset At(int seconds) => Now.AddSeconds(seconds);
+
+    private static string File(int number) => $@"C:\Docs\file{number}.docx";
+
+    private static EntropyIncreaseSignal Entropy(int fileNumber, int seconds = 0) => new(File(fileNumber), At(seconds), 4.0, 7.9);
+
+    private static SuspiciousSuffixSignal Suffix(int fileNumber, int seconds = 0, string? oldPath = null) =>
+        new(File(fileNumber) + ".locked", At(seconds), ".locked", ".docx", SuffixRules.OnSuspiciousList, oldPath);
+
+    private static FileActivitySignal Rate(int seconds = 0) =>
+        new(TimeSpan.FromSeconds(10), 50, 60, new Dictionary<FileSystemEventType, int>(), [], At(seconds));
+
+    // Adds the signals and evaluates once, like one round of the loop.
+    private Alert? Feed(params DetectionSignal[] signals)
+    {
+        foreach (var signal in signals)
+        {
+            _evaluator.Add(signal);
+        }
+
+        return _evaluator.Evaluate();
+    }
+
+    private static DetectionSignal[] EntropyOnFiles(int count, int firstNumber = 1, int seconds = 0) =>
+        [.. Enumerable.Range(firstNumber, count).Select(n => (DetectionSignal)Entropy(n, seconds))];
+
+    private static DetectionSignal[] SuffixOnFiles(int count, int firstNumber = 1, int seconds = 0) =>
+        [.. Enumerable.Range(firstNumber, count).Select(n => (DetectionSignal)Suffix(n, seconds))];
+
+    // ---- when alerts are published
+
+    [Fact]
+    public void NothingHappened_NoAlert()
+    {
+        Assert.Null(_evaluator.Evaluate());
+    }
+
+    [Fact]
+    public void ScoreBelowInfo_GivesNoAlert()
+    {
+        Assert.Null(Feed(EntropyOnFiles(2))); // 10 points
+    }
+
+    [Fact]
+    public void TheFirstScoreThatReachesInfo_OpensTheIncident_WithTheTimeOfTheSignals()
+    {
+        var alert = Feed(EntropyOnFiles(5, seconds: 7));
+
+        Assert.NotNull(alert);
+        Assert.Equal(Severity.Info, alert.Severity);
+        Assert.Equal(At(7), alert.Time);
+        Assert.Equal(25, alert.Assessment.Score);
+        Assert.Equal(5, alert.Assessment.AffectedFiles.Count);
+    }
+
+    [Fact]
+    public void TheSameSeverityAgain_IsNotAnnouncedAgain_EvenWhenMoreFilesArrive()
+    {
+        Assert.NotNull(Feed(EntropyOnFiles(5)));
+
+        Assert.Null(Feed(EntropyOnFiles(100, firstNumber: 6, seconds: 5))); // the entropy points are already at their maximum
+        Assert.Null(_evaluator.Evaluate());
+    }
+
+    [Fact]
+    public void WhenTheSeverityRises_ANewAlertIsPublished_EachTimeItRises()
+    {
+        Assert.Equal(Severity.Info, Feed(EntropyOnFiles(5, seconds: 0))!.Severity); // 25
+        Assert.Equal(Severity.Warning, Feed(SuffixOnFiles(3, seconds: 10))!.Severity); // 45
+
+        _evaluator.Add(Rate(seconds: 20));
+        var critical = _evaluator.Evaluate();
+
+        Assert.Equal(Severity.Critical, critical!.Severity); // 65
+        Assert.Equal(65, critical.Assessment.Score);
+        Assert.Null(Feed(EntropyOnFiles(10, firstNumber: 50, seconds: 30))); // already critical
+    }
+
+    // Opens an incident at Critical: a rate signal (20), entropy on five files (25) and a suffix on three others (20), all at the same moment.
+    private Alert OpenCriticalIncident()
+    {
+        _evaluator.Add(Rate());
+        var alert = Feed([.. EntropyOnFiles(5), .. SuffixOnFiles(3)]);
+
+        Assert.Equal(Severity.Critical, alert!.Severity);
+        Assert.Equal(65, alert.Assessment.Score);
+        return alert;
+    }
+
+    [Fact]
+    public void ASeverityThatFalls_IsNotAnnounced()
+    {
+        OpenCriticalIncident();
+
+        // A signal at 200 s keeps the incident open (the silence stays shorter than the window). At 400 s everything from the start has
+        // expired, so what is left is far weaker than Critical, and nothing is announced.
+        Assert.Null(Feed(Suffix(30, seconds: 200)));
+        Assert.Null(Feed(Suffix(31, seconds: 400)));
+    }
+
+    // ---- evidence from several detectors is remembered and combined
+
+    [Fact]
+    public void SignalsOfDifferentTypesAndTimes_AreCombined()
+    {
+        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0))); // 10 points
+        Assert.Equal(Severity.Info, Feed(Entropy(3, seconds: 30))!.Severity); // 15
+
+        var warning = Feed(SuffixOnFiles(3, seconds: 90)); // 15 + 20
+
+        Assert.Equal(Severity.Warning, warning!.Severity);
+        Assert.Equal(35, warning.Assessment.Score);
+    }
+
+    [Fact]
+    public void ARateSignalAndAFileSignal_AreCombined()
+    {
+        _evaluator.Add(Rate(seconds: 0));
+        Assert.Equal(Severity.Info, _evaluator.Evaluate()!.Severity); // 20
+
+        var alert = Feed(new CanarySignal(@"C:\Docs\Important-Notes.txt", At(5), ChangeType.Deleted, null)); // + 20
+
+        Assert.Equal(Severity.Warning, alert!.Severity);
+        Assert.Equal(40, alert.Assessment.Score);
+    }
+
+    [Fact]
+    public void AFileThatWasEncryptedAndThenRenamed_IsOneFileEvenAcrossSeparateRounds()
+    {
+        for (var n = 1; n <= 3; n++)
+        {
+            Feed(Entropy(n, seconds: n)); // 3 files: 15 points, which opens an Info incident
+        }
+
+        // The suffix signals carry the old path, so the files are not counted a second time.
+        var alert = Feed([.. Enumerable.Range(1, 3).Select(n => (DetectionSignal)Suffix(n, seconds: 10 + n, oldPath: File(n)))]);
+
+        Assert.Equal(Severity.Warning, alert!.Severity); // 15 + 20
+        Assert.Equal(3, alert.Assessment.AffectedFiles.Count);
+        Assert.Equal(3, alert.Assessment.Indicators.Single(i => i.Type == IndicatorType.EntropyIncrease).DistinctFiles);
+    }
+
+    [Fact]
+    public void ManySignalsOnTheSameFile_AreKeptOnce()
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            Assert.Null(Feed(Entropy(1, seconds: i % 60))); // always one file, 5 points
+        }
+    }
+
+    // ---- the window
+
+    [Fact]
+    public void EvidenceOlderThanTheWindow_IsForgotten()
+    {
+        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0))); // 10 points
+
+        // The third file comes 5.5 minutes after the first two: they have expired, so only one file is left.
+        Assert.Null(Feed(Entropy(3, seconds: 330)));
+    }
+
+    [Fact]
+    public void EvidenceInsideTheWindow_StillCounts()
+    {
+        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0)));
+
+        Assert.NotNull(Feed(Entropy(3, seconds: 290))); // 15 points
+    }
+
+    [Fact]
+    public void TheWindowIsMeasuredFromTheNewestSignal_NotFromTheClock()
+    {
+        _settings.Window = TimeSpan.FromSeconds(10);
+        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0)));
+
+        Assert.Null(Feed(Entropy(3, seconds: 11))); // the first two have expired
+        Assert.NotNull(Feed(EntropyOnFiles(2, firstNumber: 4, seconds: 12))); // files 3, 4 and 5: 15 points
+    }
+
+    [Fact]
+    public void WhenNothingArrivesForLongerThanTheWindow_TheNextSignalStartsANewIncident()
+    {
+        OpenCriticalIncident();
+
+        // Ten minutes of silence, then a small new burst. It would be hidden by the old Critical if the incident were still open.
+        var alert = Feed(EntropyOnFiles(5, firstNumber: 100, seconds: 600));
+
+        Assert.Equal(Severity.Info, alert!.Severity);
+        Assert.Equal(5, alert.Assessment.AffectedFiles.Count); // none of the old files is left in it
+    }
+
+    [Fact]
+    public void ASmallerGapThanTheWindow_KeepsTheIncidentOpen()
+    {
+        OpenCriticalIncident();
+
+        Assert.Null(Feed(EntropyOnFiles(5, firstNumber: 100, seconds: 250)));
+    }
+
+    [Fact]
+    public void SignalsThatArriveOutOfOrder_AreHandledByTheirOwnTimes()
+    {
+        Assert.Null(Feed(Entropy(1, seconds: 100), Entropy(2, seconds: 0))); // 10 points
+
+        // A late signal that is still inside the window counts.
+        Assert.NotNull(Feed(Entropy(3, seconds: 20)));
+    }
+
+    [Fact]
+    public void AnOldLateSignal_IsDroppedAtOnce()
+    {
+        Assert.Null(Feed(EntropyOnFiles(2, seconds: 1000)));
+
+        Assert.Null(Feed(Entropy(3, seconds: 0))); // 1000 s older than the newest signal, far outside the window
+    }
+
+    // ---- the loop
+
+    private static (Task Loop, CancellationTokenSource Stop) Start(RiskEvaluator evaluator)
+    {
+        var stop = new CancellationTokenSource();
+        return (Task.Run(() => evaluator.RunAsync(stop.Token)), stop);
+    }
+
+    [Fact]
+    public async Task TheLoop_ReadsTheQueue_AndPublishesTheAlertToTheSink()
+    {
+        var (loop, stop) = Start(_evaluator);
+
+        foreach (var signal in EntropyOnFiles(5))
+        {
+            _queue.Publish(signal);
+        }
+
+        await Wait.UntilAsync(() => _sink.Alerts.Count == 1);
+        Assert.Equal(Severity.Info, _sink.Alerts[0].Severity);
+
+        await stop.CancelAsync();
+        await loop.WaitAsync(Wait.Limit); // stopping is not an error
+    }
+
+    [Fact]
+    public async Task SignalsThatAreWaitingTogether_AreWeighedTogether_AndGiveOneAlert()
+    {
+        // Everything is in the queue before the loop starts. Weighed one by one this would be Info, then Warning, then Critical;
+        // weighed as one batch it is a single Critical alert.
+        foreach (var signal in EntropyOnFiles(5))
+        {
+            _queue.Publish(signal);
+        }
+
+        foreach (var signal in SuffixOnFiles(3, firstNumber: 20))
+        {
+            _queue.Publish(signal);
+        }
+
+        _queue.Publish(Rate());
+
+        var (loop, stop) = Start(_evaluator);
+        await Wait.UntilAsync(() => _sink.Alerts.Count >= 1);
+        await Task.Delay(200);
+
+        var alert = Assert.Single(_sink.Alerts);
+        Assert.Equal(Severity.Critical, alert.Severity);
+
+        await stop.CancelAsync();
+        await loop.WaitAsync(Wait.Limit);
+    }
+
+    [Fact]
+    public async Task ASinkThatFails_IsLogged_AndTheOtherSinksStillGetTheAlert()
+    {
+        var broken = new CollectingAlertSink { Fails = true };
+        var working = new CollectingAlertSink();
+        var evaluator = new RiskEvaluator(_queue, new RiskScorer(_settings), _settings, [broken, working], _logger);
+        var (loop, stop) = Start(evaluator);
+
+        foreach (var signal in EntropyOnFiles(5))
+        {
+            _queue.Publish(signal);
+        }
+
+        await Wait.UntilAsync(() => working.Alerts.Count == 1);
+        Assert.Contains(_logger.Messages, m => m.StartsWith("Error") && m.Contains(nameof(CollectingAlertSink)) && m.Contains("Info"));
+
+        await stop.CancelAsync();
+        await loop.WaitAsync(Wait.Limit);
+    }
+
+    [Fact]
+    public async Task ARoundThatFails_IsLogged_AndTheLoopKeepsRunning()
+    {
+        // A signal without a path cannot be recorded, so the round that contains it fails.
+        var (loop, stop) = Start(_evaluator);
+
+        _queue.Publish(new EntropyIncreaseSignal(null!, At(0), 4.0, 7.9));
+        await Wait.UntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Error") && m.Contains("Weighing the evidence failed")));
+
+        foreach (var signal in EntropyOnFiles(5, firstNumber: 10))
+        {
+            _queue.Publish(signal);
+        }
+
+        await Wait.UntilAsync(() => _sink.Alerts.Count == 1);
+
+        await stop.CancelAsync();
+        await loop.WaitAsync(Wait.Limit);
+    }
+}

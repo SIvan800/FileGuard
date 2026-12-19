@@ -35,7 +35,7 @@ public sealed class EntropyIncreaseDetector(DetectionSettings settings) : IFileC
         }
 
         return current.Entropy - baselineEntropy >= _settings.MinimumIncrease
-            ? [new EntropyIncreaseSignal(change.Path, change.DetectedAt, baselineEntropy, current.Entropy)]
+            ? [new EntropyIncreaseSignal(change.Path, change.DetectedAt, baselineEntropy, current.Entropy, change.OldPath)]
             : [];
     }
 }

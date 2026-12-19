@@ -11,7 +11,7 @@ namespace FileGuard.Core.Detection;
 /// whether the file is a canary. For a rename that entry is the one of the old path, so a canary that is encrypted and renamed is recognised,
 /// and the same rename also gives a suffix signal for the new name. A canary that was put back with exactly its original content
 /// (a restore) is not a change at all, so it never reaches the detector.
-/// Like every detector it only reports evidence; what a canary signal means for the risk is decided by the risk score of a later week.
+/// Like every detector it only reports evidence; what a canary signal means for the risk is decided by the risk score (RiskScorer).
 /// </summary>
 public sealed class CanaryDetector : IFileChangeDetector
 {

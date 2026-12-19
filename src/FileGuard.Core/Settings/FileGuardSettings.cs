@@ -42,4 +42,9 @@ public class FileGuardSettings
     /// The file names of the canary (decoy) files that FileGuard places in every monitored directory.
     /// </summary>
     public CanarySettings Canary { get; set; } = new();
+
+    /// <summary>
+    /// The tuning of the risk score: the evidence window and the amount of evidence that makes each type significant.
+    /// </summary>
+    public RiskSettings Risk { get; set; } = new();
 }

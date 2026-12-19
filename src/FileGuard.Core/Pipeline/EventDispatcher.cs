@@ -9,7 +9,8 @@ namespace FileGuard.Core.Pipeline;
 /// The first stop for every file system event, and the link between the raw event queue and the analysis queue.
 /// It reads the events that WatcherSource put into RawEventQueue and does two things with each, both without touching any file.
 /// First it hands the event to FileActivityMonitor, which counts it in the sliding windows; this happens at once, so an abnormal rate of activity
-/// is noticed even when the analysis of the files is still catching up, and a signal that comes back is written to the console log.
+/// is noticed even when the analysis of the files is still catching up, and a signal that comes back is written to the console log
+/// and handed to SignalQueue, where the risk score picks it up.
 /// Then it turns the event into a "look at this path" request in the live lane of AnalysisQueue.
 /// It does only translation and counting, so it keeps up with even a burst of events and the watcher's queue never backs up behind slow analysis.
 /// It does not try to tell files from directories (an event does not say); the analyzer finds that out when it looks.
@@ -18,6 +19,7 @@ public sealed class EventDispatcher(
     RawEventQueue events,
     AnalysisQueue analysisQueue,
     FileActivityMonitor activityMonitor,
+    SignalQueue signals,
     ILogger<EventDispatcher> logger)
 {
     /// <summary>
@@ -28,6 +30,7 @@ public sealed class EventDispatcher(
         foreach (var signal in activityMonitor.Record(fileSystemEvent))
         {
             logger.LogWarning("{Description}", Describe(signal));
+            signals.Publish(signal);
         }
 
         var oldPath = fileSystemEvent.Type == FileSystemEventType.Renamed ? fileSystemEvent.OldPath : null;
