@@ -13,7 +13,7 @@ namespace FileGuard.Core.Detection;
 /// 2. Points per indicator type. Each of the five types (change rate, entropy increase, suspicious suffix, ransom-note name, canary) earns up to
 ///    its weight (RiskWeights). The change rate, a ransom-note name and a canary earn the whole weight as soon as they are present. Entropy and
 ///    suffix earn a share that grows with the number of different files, from nothing up to the whole weight at EntropyIncreaseFilesForFullWeight
-///    and SuspiciousSuffixFilesForFullWeight files; more files do not add more points. Points are whole numbers (rounded per type).
+///    and SuspiciousSuffixFilesForFullWeight files (1 by default, so a single file earns the whole weight); more files do not add more points. Points are whole numbers (rounded per type).
 /// 3. Score and severity. The score is the sum of the points, at most 100. A score at or above the Critical threshold is Critical, then Warning,
 ///    then Info (RiskThresholds); below Info there is no alert. Weak evidence is not thrown away: several weak pieces add up.
 /// The weights and thresholds are placeholders with no source in the literature. There is no special rule yet for a canary: it counts like any

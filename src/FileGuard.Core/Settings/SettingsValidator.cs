@@ -102,8 +102,8 @@ public static class SettingsValidator
     }
 
     /// <summary>
-    /// The evidence window must be longer than zero, every file count must be at least 1, every weight must be between 0 and 100 (the score
-    /// itself never goes above 100), and the three severity thresholds must be between 1 and 100 and strictly rise from Info to Critical.
+    /// The evidence window must be longer than zero, every file count must be at least 1, every weight must be between 0 and 100 and the five
+    /// weights must add up to exactly 100 (so the score is a percentage), and the three severity thresholds must be between 1 and 100 and strictly rise from Info to Critical.
     /// </summary>
     private static void ValidateRisk(RiskSettings risk, List<string> errors)
     {
@@ -118,6 +118,12 @@ public static class SettingsValidator
         RequireWithin(weights.SuspiciousSuffix, 0, "Risk:Weights:SuspiciousSuffix", errors);
         RequireWithin(weights.RansomNote, 0, "Risk:Weights:RansomNote", errors);
         RequireWithin(weights.Canary, 0, "Risk:Weights:Canary", errors);
+
+        var total = weights.ChangeRate + weights.EntropyIncrease + weights.SuspiciousSuffix + weights.RansomNote + weights.Canary;
+        if (total != 100)
+        {
+            errors.Add($"The five Risk:Weights must add up to 100 (they add up to {total}). Use 0 for a type of evidence that should not count.");
+        }
 
         var thresholds = risk.Thresholds;
         RequireWithin(thresholds.Info, 1, "Risk:Thresholds:Info", errors);

@@ -345,12 +345,12 @@ public class SettingsValidatorTests
         Assert.Empty(SettingsValidator.Validate(settings));
         Assert.Equal(TimeSpan.FromMinutes(5), settings.Risk.Window);
         Assert.Equal(20, settings.Risk.Weights.ChangeRate);
-        Assert.Equal(25, settings.Risk.Weights.EntropyIncrease);
+        Assert.Equal(20, settings.Risk.Weights.EntropyIncrease);
         Assert.Equal(20, settings.Risk.Weights.SuspiciousSuffix);
-        Assert.Equal(15, settings.Risk.Weights.RansomNote);
+        Assert.Equal(20, settings.Risk.Weights.RansomNote);
         Assert.Equal(20, settings.Risk.Weights.Canary);
-        Assert.Equal(5, settings.Risk.EntropyIncreaseFilesForFullWeight);
-        Assert.Equal(3, settings.Risk.SuspiciousSuffixFilesForFullWeight);
+        Assert.Equal(1, settings.Risk.EntropyIncreaseFilesForFullWeight);
+        Assert.Equal(1, settings.Risk.SuspiciousSuffixFilesForFullWeight);
         Assert.Equal((15, 35, 60), (settings.Risk.Thresholds.Info, settings.Risk.Thresholds.Warning, settings.Risk.Thresholds.Critical));
         Assert.Equal(10, settings.Risk.ConsoleFilesShown);
     }
@@ -383,8 +383,8 @@ public class SettingsValidatorTests
         var settings = Settings(@"C:\Test");
         settings.Risk.Weights.Canary = weight;
 
-        var error = Assert.Single(SettingsValidator.Validate(settings));
-        Assert.Contains("Risk:Weights:Canary", error);
+        // The sum is wrong as well, so there are two errors; the one about the range names the weight.
+        Assert.Contains(SettingsValidator.Validate(settings), e => e.Contains("Risk:Weights:Canary") && e.Contains("between 0 and 100"));
     }
 
     [Fact]
@@ -392,6 +392,28 @@ public class SettingsValidatorTests
     {
         var settings = Settings(@"C:\Test");
         settings.Risk.Weights.ChangeRate = 0;
+        settings.Risk.Weights.Canary = 40; // the others take over its share: the weights still add up to 100
+
+        Assert.Empty(SettingsValidator.Validate(settings));
+    }
+
+    [Fact]
+    public void WeightsThatDoNotAddUpTo100_AreAnError_ThatSaysWhatTheyAddUpTo()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Risk.Weights.EntropyIncrease = 25; // 105 in total
+
+        var error = Assert.Single(SettingsValidator.Validate(settings));
+        Assert.Contains("Risk:Weights", error);
+        Assert.Contains("add up to 100", error);
+        Assert.Contains("105", error);
+    }
+
+    [Fact]
+    public void WeightsThatAreChosenByTheUser_AreValid_WhenTheyAddUpTo100()
+    {
+        var settings = Settings(@"C:\Test");
+        settings.Risk.Weights = new RiskWeights { ChangeRate = 10, EntropyIncrease = 5, SuspiciousSuffix = 25, RansomNote = 20, Canary = 40 };
 
         Assert.Empty(SettingsValidator.Validate(settings));
     }
