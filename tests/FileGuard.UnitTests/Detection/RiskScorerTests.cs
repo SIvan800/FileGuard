@@ -7,8 +7,9 @@ namespace FileGuard.UnitTests.Detection;
 
 /// <summary>
 /// The risk formula, tested with hand-built signals: how many distinct files, how many points each type earns, and which severity the sum gets.
-/// The settings are the shipped placeholders: weights of 20 (change rate), 25 (entropy), 20 (suffix), 15 (ransom note) and 20 (canary);
-/// entropy earns its full weight at 5 files and suffix at 3; thresholds of 15 (Info), 35 (Warning) and 60 (Critical).
+/// The settings are the shipped defaults: a weight of 20 for each of the five types of evidence, except that the gradual share is switched on
+/// on purpose (entropy earns its full weight at 5 files and suffix at 3) so that this mechanism is tested; the defaults, where one file is
+/// enough, have their own tests at the end. Thresholds of 15 (Info), 35 (Warning) and 60 (Critical).
 /// </summary>
 public class RiskScorerTests
 {
@@ -17,6 +18,8 @@ public class RiskScorerTests
 
     public RiskScorerTests()
     {
+        _settings.EntropyIncreaseFilesForFullWeight = 5;
+        _settings.SuspiciousSuffixFilesForFullWeight = 3;
         _scorer = new RiskScorer(_settings);
     }
 
@@ -68,23 +71,23 @@ public class RiskScorerTests
     {
         var assessment = Assess([Entropy(File(1))]);
 
-        Assert.Equal(5, assessment.Score); // 1 of 5 files: a fifth of 25
+        Assert.Equal(4, assessment.Score); // 1 of 5 files: a fifth of 20
         Assert.Null(assessment.Severity);
         var indicator = Assert.Single(assessment.Indicators);
-        Assert.Equal(new IndicatorEvidence(IndicatorType.EntropyIncrease, 1, 5, 25, "Entropy increase on 1 file"), indicator);
+        Assert.Equal(new IndicatorEvidence(IndicatorType.EntropyIncrease, 1, 4, 20, "Entropy increase on 1 file"), indicator);
         Assert.Equal([File(1)], assessment.AffectedFiles);
     }
 
     // ---- points per type
 
     [Theory]
-    [InlineData(1, 5)]
-    [InlineData(2, 10)]
-    [InlineData(3, 15)]
-    [InlineData(4, 20)]
-    [InlineData(5, 25)]
-    [InlineData(6, 25)] // more files than needed add nothing
-    [InlineData(500, 25)]
+    [InlineData(1, 4)]
+    [InlineData(2, 8)]
+    [InlineData(3, 12)]
+    [InlineData(4, 16)]
+    [InlineData(5, 20)]
+    [InlineData(6, 20)] // more files than needed add nothing
+    [InlineData(500, 20)]
     public void EntropyPointsGrowWithTheNumberOfFiles_UpToTheFullWeight(int files, int points)
     {
         Assert.Equal(points, PointsOf(Assess(EntropyOn(files)), IndicatorType.EntropyIncrease));
@@ -105,7 +108,7 @@ public class RiskScorerTests
     {
         var assessment = Assess([Note()]);
 
-        Assert.Equal(15, assessment.Score);
+        Assert.Equal(20, assessment.Score);
         Assert.Equal(Severity.Info, assessment.Severity);
         Assert.Equal("Ransom-note-like file name: 1 file", Assert.Single(assessment.Indicators).Description);
     }
@@ -139,17 +142,17 @@ public class RiskScorerTests
     {
         var assessment = Assess([.. EntropyOn(5), .. SuffixOn(3, firstNumber: 10)], Rate());
 
-        Assert.Equal(25 + 20 + 20, assessment.Score);
+        Assert.Equal(20 + 20 + 20, assessment.Score);
         Assert.Equal(Severity.Critical, assessment.Severity);
     }
 
     [Fact]
     public void WeakEvidenceOfSeveralTypes_AddsUp()
     {
-        // Two files with a higher entropy (10 points) and one file with a suspicious suffix (7 points): none alone is enough, together they are.
+        // Two files with a higher entropy (8 points) and one file with a suspicious suffix (7 points): none alone is enough, together they are.
         var assessment = Assess([.. EntropyOn(2), Suffix(@"C:\Docs\x.locked")]);
 
-        Assert.Equal(17, assessment.Score);
+        Assert.Equal(15, assessment.Score);
         Assert.Equal(Severity.Info, assessment.Severity);
     }
 
@@ -173,9 +176,9 @@ public class RiskScorerTests
     }
 
     [Theory]
-    [InlineData(2, 10, null)] // below Info
-    [InlineData(3, 15, Severity.Info)] // exactly the Info threshold
-    [InlineData(5, 25, Severity.Info)]
+    [InlineData(3, 12, null)] // below Info
+    [InlineData(4, 16, Severity.Info)]
+    [InlineData(5, 20, Severity.Info)]
     public void EntropyAlone_ReachesInfoAtTheThreshold(int files, int score, Severity? severity)
     {
         var assessment = Assess(EntropyOn(files));
@@ -187,15 +190,15 @@ public class RiskScorerTests
     [Fact]
     public void TheSeverityChangesExactlyAtTheThresholds()
     {
-        // 25 (entropy, 5 files) + suffix on 1, 2 and 3 files (7, 13, 20 points) and a ransom note (15).
+        // 20 (entropy, 5 files) + suffix on 1, 2 and 3 files (7, 13, 20 points) and a ransom note (20).
         var entropy = EntropyOn(5).ToList();
 
-        Assert.Equal((32, Severity.Info), Outcome([.. entropy, .. SuffixOn(1, firstNumber: 20)]));
-        Assert.Equal((38, Severity.Warning), Outcome([.. entropy, .. SuffixOn(2, firstNumber: 20)]));
-        Assert.Equal((45, Severity.Warning), Outcome([.. entropy, .. SuffixOn(3, firstNumber: 20)]));
+        Assert.Equal((27, Severity.Info), Outcome([.. entropy, .. SuffixOn(1, firstNumber: 20)]));
+        Assert.Equal((33, Severity.Info), Outcome([.. entropy, .. SuffixOn(2, firstNumber: 20)]));
+        Assert.Equal((40, Severity.Warning), Outcome([.. entropy, .. SuffixOn(3, firstNumber: 20)]));
         Assert.Equal((60, Severity.Critical), Outcome([.. entropy, .. SuffixOn(3, firstNumber: 20), Note()])); // exactly the Critical threshold
-        Assert.Equal((35, Severity.Warning), Outcome([.. EntropyOn(3), Canary()])); // exactly the Warning threshold: 15 + 20
-        Assert.Equal((30, Severity.Info), Outcome([.. EntropyOn(2), Canary()])); // 10 + 20
+        Assert.Equal((35, Severity.Warning), Outcome([.. EntropyOn(2), .. SuffixOn(1, firstNumber: 20), Canary()])); // exactly the Warning threshold: 8 + 7 + 20
+        Assert.Equal((28, Severity.Info), Outcome([.. EntropyOn(2), Canary()])); // 8 + 20
     }
 
     private (int, Severity?) Outcome(IEnumerable<DetectionSignal> signals)
@@ -224,7 +227,7 @@ public class RiskScorerTests
 
         var assessment = Assess([Entropy(File(1)), Suffix(@"C:\Docs\x.locked")]);
 
-        Assert.Equal(13, PointsOf(assessment, IndicatorType.EntropyIncrease)); // half of 25, rounded
+        Assert.Equal(10, PointsOf(assessment, IndicatorType.EntropyIncrease)); // half of 20
         Assert.Equal(20, PointsOf(assessment, IndicatorType.SuspiciousSuffix));
     }
 
@@ -236,7 +239,7 @@ public class RiskScorerTests
         var assessment = Assess(Enumerable.Range(0, 50).Select(i => (DetectionSignal)Entropy(File(1), seconds: i)));
 
         Assert.Equal(1, Assert.Single(assessment.Indicators).DistinctFiles);
-        Assert.Equal(5, assessment.Score);
+        Assert.Equal(4, assessment.Score);
         Assert.Equal([File(1)], assessment.AffectedFiles);
     }
 
@@ -257,7 +260,7 @@ public class RiskScorerTests
         Assert.All(assessment.AffectedFiles, path => Assert.EndsWith(".locked", path)); // shown under the latest name
         Assert.Equal(3, assessment.Indicators.Single(i => i.Type == IndicatorType.EntropyIncrease).DistinctFiles);
         Assert.Equal(3, assessment.Indicators.Single(i => i.Type == IndicatorType.SuspiciousSuffix).DistinctFiles);
-        Assert.Equal(15 + 20, assessment.Score); // 3 of 5 entropy files, 3 of 3 suffix files
+        Assert.Equal(12 + 20, assessment.Score); // 3 of 5 entropy files, 3 of 3 suffix files
     }
 
     [Fact]
@@ -266,7 +269,7 @@ public class RiskScorerTests
         var assessment = Assess([Entropy(File(1), seconds: 1), Entropy(File(1) + ".locked", seconds: 2, oldPath: File(1))]);
 
         Assert.Equal(1, Assert.Single(assessment.Indicators).DistinctFiles);
-        Assert.Equal(5, assessment.Score);
+        Assert.Equal(4, assessment.Score);
     }
 
     [Fact]
@@ -292,7 +295,7 @@ public class RiskScorerTests
         var assessment = Assess([Entropy(File(1)), Note(File(1))]);
 
         Assert.Single(assessment.AffectedFiles);
-        Assert.Equal(5 + 15, assessment.Score);
+        Assert.Equal(4 + 20, assessment.Score);
     }
 
     [Fact]
@@ -311,7 +314,7 @@ public class RiskScorerTests
         var assessment = Assess([Entropy(File(1)), Note()], Rate());
 
         Assert.Equal([IndicatorType.ChangeRate, IndicatorType.RansomNote, IndicatorType.EntropyIncrease], assessment.Indicators.Select(i => i.Type));
-        Assert.Equal([20, 15, 5], assessment.Indicators.Select(i => i.Points));
+        Assert.Equal([20, 20, 4], assessment.Indicators.Select(i => i.Points)); // equal points: ordered by type
     }
 
     [Fact]
@@ -344,6 +347,42 @@ public class RiskScorerTests
         Assert.Equal(first.AffectedFiles, second.AffectedFiles);
         Assert.Equal(first.Indicators, second.Indicators);
     }
+
+    // ---- the shipped defaults: every type of evidence earns its whole weight, even on a single file
+
+    [Fact]
+    public void ByDefault_AnEntropyIncreaseOnASingleFile_EarnsTheWholeWeight()
+    {
+        var assessment = new RiskScorer(new RiskSettings()).Assess([Entropy(File(1))], []);
+
+        Assert.Equal(20, assessment.Score);
+        Assert.Equal(Severity.Info, assessment.Severity);
+        Assert.Equal(new IndicatorEvidence(IndicatorType.EntropyIncrease, 1, 20, 20, "Entropy increase on 1 file"), Assert.Single(assessment.Indicators));
+    }
+
+    [Fact]
+    public void ByDefault_ASuspiciousSuffixOnASingleFile_EarnsTheWholeWeight_AndMoreFilesAddNothing()
+    {
+        var scorer = new RiskScorer(new RiskSettings());
+
+        Assert.Equal(20, scorer.Assess([Suffix(@"C:\Docs\a.locked")], []).Score);
+        Assert.Equal(20, scorer.Assess([.. SuffixOn(10)], []).Score);
+    }
+
+    [Fact]
+    public void ByDefault_EachTypeEarns20_SoTheSeverityCountsTheTypes()
+    {
+        var scorer = new RiskScorer(new RiskSettings());
+        DetectionSignal entropy = Entropy(File(1));
+        DetectionSignal suffix = Suffix(@"C:\Docs\a.locked");
+
+        Assert.Equal((20, Severity.Info), Pair(scorer.Assess([entropy], [])));
+        Assert.Equal((40, Severity.Warning), Pair(scorer.Assess([entropy, suffix], [])));
+        Assert.Equal((60, Severity.Critical), Pair(scorer.Assess([entropy, suffix, Note()], [])));
+        Assert.Equal((100, Severity.Critical), Pair(scorer.Assess([entropy, suffix, Note(), Canary()], [Rate()])));
+    }
+
+    private static (int, Severity?) Pair(RiskAssessment assessment) => (assessment.Score, assessment.Severity);
 
     private sealed record UnknownSignal(string Path, DateTimeOffset DetectedAt) : DetectionSignal(Path, DetectedAt);
 }

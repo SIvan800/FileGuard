@@ -118,7 +118,7 @@ public class SettingsBindingTests
             { "FileGuard": { "Risk": {
                 "Window": "00:02:30", "EntropyIncreaseFilesForFullWeight": 7, "SuspiciousSuffixFilesForFullWeight": 4,
                 "ConsoleFilesShown": 3,
-                "Weights": { "ChangeRate": 10, "EntropyIncrease": 30, "SuspiciousSuffix": 25, "RansomNote": 5, "Canary": 40 },
+                "Weights": { "ChangeRate": 10, "EntropyIncrease": 20, "SuspiciousSuffix": 25, "RansomNote": 5, "Canary": 40 },
                 "Thresholds": { "Info": 10, "Warning": 30, "Critical": 70 } } } }
             """);
 
@@ -127,7 +127,7 @@ public class SettingsBindingTests
         Assert.Equal(4, settings.Risk.SuspiciousSuffixFilesForFullWeight);
         Assert.Equal(3, settings.Risk.ConsoleFilesShown);
         Assert.Equal(10, settings.Risk.Weights.ChangeRate);
-        Assert.Equal(30, settings.Risk.Weights.EntropyIncrease);
+        Assert.Equal(20, settings.Risk.Weights.EntropyIncrease);
         Assert.Equal(25, settings.Risk.Weights.SuspiciousSuffix);
         Assert.Equal(5, settings.Risk.Weights.RansomNote);
         Assert.Equal(40, settings.Risk.Weights.Canary);
@@ -142,10 +142,10 @@ public class SettingsBindingTests
         var settings = Bind("""{ "FileGuard": { "MonitoredDirectories": [] } }""");
 
         Assert.Equal(TimeSpan.FromMinutes(5), settings.Risk.Window);
-        Assert.Equal(5, settings.Risk.EntropyIncreaseFilesForFullWeight);
-        Assert.Equal(3, settings.Risk.SuspiciousSuffixFilesForFullWeight);
+        Assert.Equal(1, settings.Risk.EntropyIncreaseFilesForFullWeight);
+        Assert.Equal(1, settings.Risk.SuspiciousSuffixFilesForFullWeight);
         Assert.Equal(10, settings.Risk.ConsoleFilesShown);
-        Assert.Equal((20, 25, 20, 15, 20), (settings.Risk.Weights.ChangeRate, settings.Risk.Weights.EntropyIncrease, settings.Risk.Weights.SuspiciousSuffix, settings.Risk.Weights.RansomNote, settings.Risk.Weights.Canary));
+        Assert.Equal((20, 20, 20, 20, 20), (settings.Risk.Weights.ChangeRate, settings.Risk.Weights.EntropyIncrease, settings.Risk.Weights.SuspiciousSuffix, settings.Risk.Weights.RansomNote, settings.Risk.Weights.Canary));
         Assert.Equal((15, 35, 60), (settings.Risk.Thresholds.Info, settings.Risk.Thresholds.Warning, settings.Risk.Thresholds.Critical));
     }
 
@@ -155,10 +155,10 @@ public class SettingsBindingTests
         var settings = Bind(ShippedAppSettings());
 
         Assert.Equal(TimeSpan.FromMinutes(5), settings.Risk.Window);
-        Assert.Equal(5, settings.Risk.EntropyIncreaseFilesForFullWeight);
-        Assert.Equal(3, settings.Risk.SuspiciousSuffixFilesForFullWeight);
+        Assert.Equal(1, settings.Risk.EntropyIncreaseFilesForFullWeight);
+        Assert.Equal(1, settings.Risk.SuspiciousSuffixFilesForFullWeight);
         Assert.Equal(10, settings.Risk.ConsoleFilesShown);
-        Assert.Equal((20, 25, 20, 15, 20), (settings.Risk.Weights.ChangeRate, settings.Risk.Weights.EntropyIncrease, settings.Risk.Weights.SuspiciousSuffix, settings.Risk.Weights.RansomNote, settings.Risk.Weights.Canary));
+        Assert.Equal((20, 20, 20, 20, 20), (settings.Risk.Weights.ChangeRate, settings.Risk.Weights.EntropyIncrease, settings.Risk.Weights.SuspiciousSuffix, settings.Risk.Weights.RansomNote, settings.Risk.Weights.Canary));
         Assert.Equal((15, 35, 60), (settings.Risk.Thresholds.Info, settings.Risk.Thresholds.Warning, settings.Risk.Thresholds.Critical));
     }
 

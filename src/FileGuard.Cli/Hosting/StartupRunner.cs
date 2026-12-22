@@ -9,7 +9,7 @@ namespace FileGuard.Cli.Hosting;
 /// The conductor of FileGuard's startup. It runs the startup steps in a fixed order and decides what happens at each one,
 /// but does no real work itself: it asks SettingsValidator whether the settings make sense, IDirectoryPermissionsValidator
 /// whether the directories can be used, IBaselineStore whether a baseline was already saved, ICanaryService to place the decoy files,
-/// ICreateBaselineService to take a new snapshot, and BaselineSummary to show the result.
+/// ICreateBaselineService to take a new snapshot, and BaselineSummary, BaselineAdvice and RiskScoreSummary to show the result.
 /// It also runs the one maintenance command that needs the same checks, --restore-canaries (RestoreCanariesAsync).
 /// It only knows these components through their interfaces; which real classes are used is decided in AddFileGuard.
 /// Program.cs starts it once, when FileGuard launches. Each step runs only if the previous one succeeded;
@@ -94,6 +94,8 @@ public sealed class StartupRunner(
 
         output.WriteLine("Baseline created and saved.");
         BaselineSummary.Write(baseline, baselineStore.Location, output);
+        BaselineAdvice.Write(baselineStore.Location, output);
+        RiskScoreSummary.Write(settings.Risk, output);
         return new StartupResult(Success, baseline);
     }
 
@@ -194,6 +196,7 @@ public sealed class StartupRunner(
 
         output.WriteLine("Existing baseline loaded. Run FileGuard with --rebaseline to build a new one.");
         BaselineSummary.Write(existing, baselineStore.Location, output);
+        RiskScoreSummary.Write(settings.Risk, output);
 
         // Canaries are never placed at a normal start (that would hide tampering that happened while FileGuard was off),
         // so a baseline from before canaries existed stays without them until the user asks.

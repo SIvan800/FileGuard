@@ -9,8 +9,9 @@ namespace FileGuard.UnitTests.Pipeline;
 
 /// <summary>
 /// The evaluator's memory and its decisions, tested on synthetic timelines: signals are given the times they would have had,
-/// and nothing depends on the real clock. The settings are the shipped placeholders: a 5-minute window, weights of 20 (change rate),
-/// 25 (entropy, full at 5 files), 20 (suffix, full at 3 files), 15 (ransom note) and 20 (canary), thresholds 15 (Info), 35 (Warning), 60 (Critical).
+/// and nothing depends on the real clock. The settings are the shipped ones, a 5-minute window, a weight of 20 for each type of evidence
+/// and thresholds 15 (Info), 35 (Warning), 60 (Critical), except that entropy earns its full weight at 5 files and suffix at 3 (the shipped
+/// default is one file), so that the gradual growth of the score over several files is what these timelines test.
 /// </summary>
 public class RiskEvaluatorTests
 {
@@ -22,6 +23,8 @@ public class RiskEvaluatorTests
 
     public RiskEvaluatorTests()
     {
+        _settings.EntropyIncreaseFilesForFullWeight = 5;
+        _settings.SuspiciousSuffixFilesForFullWeight = 3;
         _evaluator = new RiskEvaluator(_queue, new RiskScorer(_settings), _settings, [_sink], _logger);
     }
 
@@ -65,7 +68,7 @@ public class RiskEvaluatorTests
     [Fact]
     public void ScoreBelowInfo_GivesNoAlert()
     {
-        Assert.Null(Feed(EntropyOnFiles(2))); // 10 points
+        Assert.Null(Feed(EntropyOnFiles(3))); // 12 points
     }
 
     [Fact]
@@ -76,7 +79,7 @@ public class RiskEvaluatorTests
         Assert.NotNull(alert);
         Assert.Equal(Severity.Info, alert.Severity);
         Assert.Equal(At(7), alert.Time);
-        Assert.Equal(25, alert.Assessment.Score);
+        Assert.Equal(20, alert.Assessment.Score);
         Assert.Equal(5, alert.Assessment.AffectedFiles.Count);
     }
 
@@ -92,25 +95,25 @@ public class RiskEvaluatorTests
     [Fact]
     public void WhenTheSeverityRises_ANewAlertIsPublished_EachTimeItRises()
     {
-        Assert.Equal(Severity.Info, Feed(EntropyOnFiles(5, seconds: 0))!.Severity); // 25
-        Assert.Equal(Severity.Warning, Feed(SuffixOnFiles(3, seconds: 10))!.Severity); // 45
+        Assert.Equal(Severity.Info, Feed(EntropyOnFiles(5, seconds: 0))!.Severity); // 20
+        Assert.Equal(Severity.Warning, Feed(SuffixOnFiles(3, seconds: 10))!.Severity); // 40
 
         _evaluator.Add(Rate(seconds: 20));
         var critical = _evaluator.Evaluate();
 
-        Assert.Equal(Severity.Critical, critical!.Severity); // 65
-        Assert.Equal(65, critical.Assessment.Score);
+        Assert.Equal(Severity.Critical, critical!.Severity); // 60
+        Assert.Equal(60, critical.Assessment.Score);
         Assert.Null(Feed(EntropyOnFiles(10, firstNumber: 50, seconds: 30))); // already critical
     }
 
-    // Opens an incident at Critical: a rate signal (20), entropy on five files (25) and a suffix on three others (20), all at the same moment.
+    // Opens an incident at Critical: a rate signal (20), entropy on five files (20) and a suffix on three others (20), all at the same moment.
     private Alert OpenCriticalIncident()
     {
         _evaluator.Add(Rate());
         var alert = Feed([.. EntropyOnFiles(5), .. SuffixOnFiles(3)]);
 
         Assert.Equal(Severity.Critical, alert!.Severity);
-        Assert.Equal(65, alert.Assessment.Score);
+        Assert.Equal(60, alert.Assessment.Score);
         return alert;
     }
 
@@ -130,13 +133,13 @@ public class RiskEvaluatorTests
     [Fact]
     public void SignalsOfDifferentTypesAndTimes_AreCombined()
     {
-        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0))); // 10 points
-        Assert.Equal(Severity.Info, Feed(Entropy(3, seconds: 30))!.Severity); // 15
+        Assert.Null(Feed(EntropyOnFiles(3, seconds: 0))); // 12 points
+        Assert.Equal(Severity.Info, Feed(Entropy(4, seconds: 30))!.Severity); // 16
 
-        var warning = Feed(SuffixOnFiles(3, seconds: 90)); // 15 + 20
+        var warning = Feed(SuffixOnFiles(3, seconds: 90)); // 16 + 20
 
         Assert.Equal(Severity.Warning, warning!.Severity);
-        Assert.Equal(35, warning.Assessment.Score);
+        Assert.Equal(36, warning.Assessment.Score);
     }
 
     [Fact]
@@ -154,17 +157,17 @@ public class RiskEvaluatorTests
     [Fact]
     public void AFileThatWasEncryptedAndThenRenamed_IsOneFileEvenAcrossSeparateRounds()
     {
-        for (var n = 1; n <= 3; n++)
+        for (var n = 1; n <= 4; n++)
         {
-            Feed(Entropy(n, seconds: n)); // 3 files: 15 points, which opens an Info incident
+            Feed(Entropy(n, seconds: n)); // 4 files: 16 points, which opens an Info incident
         }
 
         // The suffix signals carry the old path, so the files are not counted a second time.
-        var alert = Feed([.. Enumerable.Range(1, 3).Select(n => (DetectionSignal)Suffix(n, seconds: 10 + n, oldPath: File(n)))]);
+        var alert = Feed([.. Enumerable.Range(1, 4).Select(n => (DetectionSignal)Suffix(n, seconds: 10 + n, oldPath: File(n)))]);
 
-        Assert.Equal(Severity.Warning, alert!.Severity); // 15 + 20
-        Assert.Equal(3, alert.Assessment.AffectedFiles.Count);
-        Assert.Equal(3, alert.Assessment.Indicators.Single(i => i.Type == IndicatorType.EntropyIncrease).DistinctFiles);
+        Assert.Equal(Severity.Warning, alert!.Severity); // 16 + 20
+        Assert.Equal(4, alert.Assessment.AffectedFiles.Count);
+        Assert.Equal(4, alert.Assessment.Indicators.Single(i => i.Type == IndicatorType.EntropyIncrease).DistinctFiles);
     }
 
     [Fact]
@@ -172,7 +175,7 @@ public class RiskEvaluatorTests
     {
         for (var i = 0; i < 200; i++)
         {
-            Assert.Null(Feed(Entropy(1, seconds: i % 60))); // always one file, 5 points
+            Assert.Null(Feed(Entropy(1, seconds: i % 60))); // always one file, 4 points
         }
     }
 
@@ -181,28 +184,28 @@ public class RiskEvaluatorTests
     [Fact]
     public void EvidenceOlderThanTheWindow_IsForgotten()
     {
-        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0))); // 10 points
+        Assert.Null(Feed(EntropyOnFiles(3, seconds: 0))); // 12 points
 
-        // The third file comes 5.5 minutes after the first two: they have expired, so only one file is left.
-        Assert.Null(Feed(Entropy(3, seconds: 330)));
+        // The fourth file comes 5.5 minutes after the first three: they have expired, so only one file is left.
+        Assert.Null(Feed(Entropy(4, seconds: 330)));
     }
 
     [Fact]
     public void EvidenceInsideTheWindow_StillCounts()
     {
-        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0)));
+        Assert.Null(Feed(EntropyOnFiles(3, seconds: 0)));
 
-        Assert.NotNull(Feed(Entropy(3, seconds: 290))); // 15 points
+        Assert.NotNull(Feed(Entropy(4, seconds: 290))); // 16 points
     }
 
     [Fact]
     public void TheWindowIsMeasuredFromTheNewestSignal_NotFromTheClock()
     {
         _settings.Window = TimeSpan.FromSeconds(10);
-        Assert.Null(Feed(EntropyOnFiles(2, seconds: 0)));
+        Assert.Null(Feed(EntropyOnFiles(3, seconds: 0)));
 
-        Assert.Null(Feed(Entropy(3, seconds: 11))); // the first two have expired
-        Assert.NotNull(Feed(EntropyOnFiles(2, firstNumber: 4, seconds: 12))); // files 3, 4 and 5: 15 points
+        Assert.Null(Feed(Entropy(4, seconds: 11))); // the first three have expired
+        Assert.NotNull(Feed(EntropyOnFiles(3, firstNumber: 5, seconds: 12))); // files 4, 5, 6 and 7: 16 points
     }
 
     [Fact]
@@ -228,18 +231,18 @@ public class RiskEvaluatorTests
     [Fact]
     public void SignalsThatArriveOutOfOrder_AreHandledByTheirOwnTimes()
     {
-        Assert.Null(Feed(Entropy(1, seconds: 100), Entropy(2, seconds: 0))); // 10 points
+        Assert.Null(Feed(Entropy(1, seconds: 100), Entropy(2, seconds: 0), Entropy(3, seconds: 50))); // 12 points
 
         // A late signal that is still inside the window counts.
-        Assert.NotNull(Feed(Entropy(3, seconds: 20)));
+        Assert.NotNull(Feed(Entropy(4, seconds: 20)));
     }
 
     [Fact]
     public void AnOldLateSignal_IsDroppedAtOnce()
     {
-        Assert.Null(Feed(EntropyOnFiles(2, seconds: 1000)));
+        Assert.Null(Feed(EntropyOnFiles(3, seconds: 1000)));
 
-        Assert.Null(Feed(Entropy(3, seconds: 0))); // 1000 s older than the newest signal, far outside the window
+        Assert.Null(Feed(Entropy(4, seconds: 0))); // 1000 s older than the newest signal, far outside the window
     }
 
     // ---- the loop

@@ -69,6 +69,68 @@ public class StartupRunnerTests
     }
 
     [Fact]
+    public async Task FirstRun_TellsTheUserToKeepASafeCopyOfTheBaseline()
+    {
+        using var temp = new TempDirectory();
+        var settings = SettingsFor(temp, temp.CreateDirectory("monitored"));
+
+        var (_, output) = await RunAsync(settings);
+
+        Assert.Contains("IMPORTANT: copy the baseline to a safe place now.", output);
+        Assert.Contains(Path.Combine(settings.BaselineDirectory, "baseline.json"), output);
+        Assert.Contains("removable drive", output);
+        Assert.Contains("put the safe copy back", output);
+        Assert.DoesNotContain("SHA", output); // no fingerprint, by decision
+    }
+
+    [Fact]
+    public async Task SecondRun_DoesNotRepeatTheAdviceAboutTheSafeCopy()
+    {
+        using var temp = new TempDirectory();
+        var settings = SettingsFor(temp, temp.CreateDirectory("monitored"));
+        await RunAsync(settings);
+
+        var (_, output) = await RunAsync(settings);
+
+        Assert.DoesNotContain("copy the baseline to a safe place", output);
+    }
+
+    [Fact]
+    public async Task EveryStart_ShowsTheWeightsAndThresholds_AndWhereToChangeThem()
+    {
+        using var temp = new TempDirectory();
+        var settings = SettingsFor(temp, temp.CreateDirectory("monitored"));
+        settings.Risk.Weights = new RiskWeights { ChangeRate = 0, EntropyIncrease = 10, SuspiciousSuffix = 20, RansomNote = 20, Canary = 50 };
+
+        var (_, firstOutput) = await RunAsync(settings);
+        var (_, secondOutput) = await RunAsync(settings);
+
+        foreach (var output in new[] { firstOutput, secondOutput })
+        {
+            Assert.Contains("Risk score (0 to 100), weighted by type of evidence:", output);
+            Assert.Contains("Change rate       : 0% (off)", output);
+            Assert.Contains("Entropy increase  : 10%", output);
+            Assert.Contains("Canary files      : 50%", output);
+            Assert.Contains("Info 15, Warning 35, Critical 60", output);
+            Assert.Contains("edit \"Risk\" in appsettings.json", output);
+        }
+    }
+
+    [Fact]
+    public async Task WeightsThatDoNotAddUpTo100_StopStartup_AndNameTheTotal()
+    {
+        using var temp = new TempDirectory();
+        var settings = SettingsFor(temp, temp.CreateDirectory("monitored"));
+        settings.Risk.Weights.Canary = 30;
+
+        var (exitCode, output) = await RunAsync(settings);
+
+        Assert.Equal(StartupRunner.Failure, exitCode);
+        Assert.Contains("must add up to 100 (they add up to 110)", output);
+        Assert.False(Directory.Exists(settings.BaselineDirectory));
+    }
+
+    [Fact]
     public async Task FirstRun_ListsUnreadableFilesInTheSummary_AndStillSucceeds()
     {
         using var temp = new TempDirectory();
