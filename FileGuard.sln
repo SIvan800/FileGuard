@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FileGuard.UnitTests", "test
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FileGuard.IntegrationTests", "tests\FileGuard.IntegrationTests\FileGuard.IntegrationTests.csproj", "{89752F95-F5C6-4BDC-9CE3-B2BC8F73C292}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FileGuard.Simulator", "src\FileGuard.Simulator\FileGuard.Simulator.csproj", "{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -87,6 +89,18 @@ Global
 		{89752F95-F5C6-4BDC-9CE3-B2BC8F73C292}.Release|x64.Build.0 = Release|Any CPU
 		{89752F95-F5C6-4BDC-9CE3-B2BC8F73C292}.Release|x86.ActiveCfg = Release|Any CPU
 		{89752F95-F5C6-4BDC-9CE3-B2BC8F73C292}.Release|x86.Build.0 = Release|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Debug|x64.Build.0 = Debug|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Debug|x86.Build.0 = Debug|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Release|x64.ActiveCfg = Release|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Release|x64.Build.0 = Release|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Release|x86.ActiveCfg = Release|Any CPU
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -97,5 +111,6 @@ Global
 		{BD1F97AF-B88E-4C89-B92C-B462C03ACC25} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 		{0BBA746F-6C67-4D59-AE86-D76934D9F8C0} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 		{89752F95-F5C6-4BDC-9CE3-B2BC8F73C292} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
+		{D3CDC8A9-1C2F-4359-92BD-C0E003276C57} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
 	EndGlobalSection
 EndGlobal

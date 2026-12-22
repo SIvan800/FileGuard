@@ -25,3 +25,7 @@ The numbers are FileGuard's own starting point, not values taken from research. 
 - FileGuard watches files, not processes, so it cannot say which program made a change.
 - Evidence expires after the window, so a very slow attack may never add up to an alert.
 - By default the score does not grow with the number of files: one file with an entropy increase earns the same points as a thousand. A single harmless file (for example a compressed save) can therefore raise an Info alert.
+
+## Testing with the simulator
+`src/FileGuard.Simulator` is a separate tool that acts out ransomware-like behaviour (fast rewriting, full or partial "encryption", slow encryption, renaming) and ordinary
+user activity on generated text, Word, PDF and JPEG files in a sandbox directory, to test FileGuard's detection and alerts. See [its README](src/FileGuard.Simulator/README.md).

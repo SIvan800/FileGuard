@@ -18,6 +18,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\FileGuard.Infrastructure\FileGuard.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\FileGuard.Cli\FileGuard.Cli.csproj" />
+    <ProjectReference Include="..\..\src\FileGuard.Simulator\FileGuard.Simulator.csproj" />
   </ItemGroup>
 
 </Project>
