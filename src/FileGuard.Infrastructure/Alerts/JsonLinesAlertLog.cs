@@ -16,7 +16,10 @@ namespace FileGuard.Infrastructure.Alerts;
 /// </summary>
 public sealed class JsonLinesAlertLog : IAlertSink
 {
-    private const string FileName = "alerts.jsonl";
+    /// <summary>
+    /// The name of the alert log inside the baseline directory.
+    /// </summary>
+    public const string FileName = "alerts.jsonl";
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

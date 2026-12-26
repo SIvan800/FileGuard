@@ -19,7 +19,7 @@ public static class RiskScoreSummary
         var thresholds = risk.Thresholds;
 
         output.WriteLine();
-        output.WriteLine("Risk score (0 to 100), weighted by type of evidence:");
+        output.WriteLine("Risk score (0 to 100), calculated from these types of evidence:");
         WriteWeight("Change rate", weights.ChangeRate, output);
         WriteWeight("Entropy increase", weights.EntropyIncrease, output);
         WriteWeight("Suspicious suffix", weights.SuspiciousSuffix, output);

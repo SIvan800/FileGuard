@@ -57,13 +57,17 @@ public sealed class EventDispatcher(
 
     private static string Describe(FileActivitySignal signal)
     {
-        var examples = string.Join(", ", signal.SamplePaths.Take(3));
+        var kinds = new[]
+        {
+            (Count: signal.FilesByType[FileSystemEventType.Changed], Word: "modified"),
+            (Count: signal.FilesByType[FileSystemEventType.Created], Word: "created"),
+            (Count: signal.FilesByType[FileSystemEventType.Renamed], Word: "renamed"),
+            (Count: signal.FilesByType[FileSystemEventType.Deleted], Word: "deleted"),
+        };
 
-        return $"File activity: {signal.DistinctFiles} files in {FileActivityRule.DescribeWindow(signal.Window)} (limit {signal.Threshold}): "
-            + $"Modified {signal.FilesByType[FileSystemEventType.Changed]}, "
-            + $"Created {signal.FilesByType[FileSystemEventType.Created]}, "
-            + $"Renamed {signal.FilesByType[FileSystemEventType.Renamed]}, "
-            + $"Deleted {signal.FilesByType[FileSystemEventType.Deleted]}. "
-            + $"For example: {examples}";
+        var breakdown = string.Join(", ", kinds.Where(kind => kind.Count > 0).Select(kind => $"{kind.Count} {kind.Word}"));
+
+        return $"File activity: {signal.DistinctFiles} files in {FileActivityRule.DescribeWindow(signal.Window)} (limit {signal.Threshold})"
+            + (breakdown.Length > 0 ? $": {breakdown}" : string.Empty);
     }
 }

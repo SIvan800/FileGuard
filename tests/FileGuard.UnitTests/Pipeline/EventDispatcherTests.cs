@@ -87,7 +87,7 @@ public class EventDispatcherTests
 
         var message = Assert.Single(_logger.Messages);
         Assert.StartsWith("Warning: File activity: 3 files in 10 s (limit 3)", message);
-        Assert.Contains("Modified 1, Created 1, Renamed 0, Deleted 1", message);
+        Assert.Contains("1 modified, 1 created, 1 deleted", message);
     }
 
     [Fact]

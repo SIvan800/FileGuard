@@ -68,9 +68,11 @@ public static class ServiceCollectionExtensions
         // and hands every alert to all the alert outputs (the console and the alert log).
         services.AddSingleton(settings.Risk);
         services.AddSingleton<SignalQueue>();
+        services.AddSingleton<SuffixRenameGrace>();
         services.AddSingleton<RiskScorer>();
         services.AddSingleton<IAlertSink>(_ => new ConsoleAlertSink(Console.Out, settings.Risk.ConsoleFilesShown));
         services.AddSingleton<IAlertSink>(_ => new JsonLinesAlertLog(settings.BaselineDirectory));
+        services.AddSingleton<IScoreObserver>(_ => new ConsoleScoreLine(Console.Out));
         services.AddSingleton<RiskEvaluator>();
 
         services.AddSingleton<EventDispatcher>();

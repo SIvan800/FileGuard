@@ -76,11 +76,47 @@ public class StartupRunnerTests
 
         var (_, output) = await RunAsync(settings);
 
-        Assert.Contains("IMPORTANT: copy the baseline to a safe place now.", output);
+        Assert.Contains("We strongly recommend: copy the baseline to a safe place now.", output);
         Assert.Contains(Path.Combine(settings.BaselineDirectory, "baseline.json"), output);
         Assert.Contains("removable drive", output);
         Assert.Contains("put the safe copy back", output);
         Assert.DoesNotContain("SHA", output); // no fingerprint, by decision
+    }
+
+    [Fact]
+    public async Task FirstRun_TellsTheUserThatFileGuardAddedCanaryFiles_AndThatChangingThemRaisesAnAlert()
+    {
+        using var temp = new TempDirectory();
+        var settings = SettingsFor(temp, temp.CreateDirectory("monitored"));
+
+        var (_, output) = await RunAsync(settings);
+
+        Assert.Contains("FileGuard added decoy", output);
+        Assert.Contains("any change to one raises an alert", output);
+        Assert.Contains(Path.Combine(settings.MonitoredDirectories[0], FirstCanary), output);
+    }
+
+    [Fact]
+    public async Task EveryStart_SaysWhereTheAlertsAreRecorded()
+    {
+        using var temp = new TempDirectory();
+        var settings = SettingsFor(temp, temp.CreateDirectory("monitored"));
+
+        var (_, output) = await RunAsync(settings);
+
+        Assert.Contains("recorded for later investigation in the baseline directory, under the name alerts.jsonl", output);
+    }
+
+    [Fact]
+    public async Task SecondRun_DoesNotRepeatTheCanaryNotice()
+    {
+        using var temp = new TempDirectory();
+        var settings = SettingsFor(temp, temp.CreateDirectory("monitored"));
+        await RunAsync(settings);
+
+        var (_, output) = await RunAsync(settings);
+
+        Assert.DoesNotContain("FileGuard added decoy", output);
     }
 
     [Fact]
@@ -107,7 +143,7 @@ public class StartupRunnerTests
 
         foreach (var output in new[] { firstOutput, secondOutput })
         {
-            Assert.Contains("Risk score (0 to 100), weighted by type of evidence:", output);
+            Assert.Contains("Risk score (0 to 100), calculated from these types of evidence:", output);
             Assert.Contains("Change rate       : 0% (off)", output);
             Assert.Contains("Entropy increase  : 10%", output);
             Assert.Contains("Canary files      : 50%", output);

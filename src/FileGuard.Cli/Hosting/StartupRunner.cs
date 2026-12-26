@@ -48,7 +48,10 @@ public sealed class StartupRunner(
     /// <returns>An exit code of Success (0) with the baseline when startup completed, or Failure (1) when a problem stopped it.</returns>
     public async Task<StartupResult> RunAsync(bool rebaseline, TextWriter output, CancellationToken cancellationToken = default)
     {
+        WriteWelcome(output);
+
         // Step 1: are the settings in appsettings.json sensible? (text rules only, nothing is touched on disk)
+        output.WriteLine("Setting up: checking the settings...");
         var settingProblems = SettingsValidator.Validate(settings);
         if (settingProblems.Count > 0)
         {
@@ -56,6 +59,7 @@ public sealed class StartupRunner(
         }
 
         // Step 2: can FileGuard really use the directories? (lists, creates and deletes test files and directories)
+        output.WriteLine("Setting up: checking that the directories can be used...");
         var directoryProblems = directoryPermissionsValidator.Validate(settings);
         if (directoryProblems.Count > 0)
         {
@@ -65,6 +69,7 @@ public sealed class StartupRunner(
         // Step 3: unless a new baseline was requested, look for the one saved earlier and keep it.
         if (!rebaseline)
         {
+            output.WriteLine("Setting up: looking for a saved baseline...");
             var existing = await TryLoadAsync(output, cancellationToken);
             if (existing.Failed)
             {
@@ -87,6 +92,7 @@ public sealed class StartupRunner(
         }
 
         output.WriteLine($"Canary files: {planting.Created} created, {planting.Kept} already in place.");
+        CanaryNotice.Write(planting.CanaryPaths, output);
 
         output.WriteLine("Scanning the monitored directories and building the baseline...");
         var baseline = await createBaseline.CreateAsync(settings.MonitoredDirectories, planting.CanaryPaths, cancellationToken);
@@ -96,7 +102,45 @@ public sealed class StartupRunner(
         BaselineSummary.Write(baseline, baselineStore.Location, output);
         BaselineAdvice.Write(baselineStore.Location, output);
         RiskScoreSummary.Write(settings.Risk, output);
+        WriteReady(output);
         return new StartupResult(Success, baseline);
+    }
+
+    /// <summary>
+    /// The greeting shown first at every normal start, so the user sees at once that FileGuard is starting and that the lines after it are setup steps.
+    /// </summary>
+    private static void WriteWelcome(TextWriter output)
+    {
+        const string border = "============================================================";
+
+        output.WriteLine();
+        output.WriteLine(ConsoleColors.Pink(border));
+        output.WriteLine();
+        output.WriteLine(ConsoleColors.Pink(@"   _____ _ _       ____                     _"));
+        output.WriteLine(ConsoleColors.Pink(@"  |  ___(_) | ___ / ___|_   _  __ _ _ __ __| |"));
+        output.WriteLine(ConsoleColors.Pink(@"  | |_  | | |/ _ \ |  _| | | |/ _` | '__/ _` |"));
+        output.WriteLine(ConsoleColors.Pink(@"  |  _| | | |  __/ |_| | |_| | (_| | | | (_| |"));
+        output.WriteLine(ConsoleColors.Pink(@"  |_|   |_|_|\___|\____|\__,_|\__,_|_|  \__,_|"));
+        output.WriteLine();
+        output.WriteLine(ConsoleColors.Pink("   WELCOME TO FILEGUARD"));
+        output.WriteLine(ConsoleColors.Pink("   Watching your files for signs of ransomware"));
+        output.WriteLine();
+        output.WriteLine(ConsoleColors.Pink(border));
+        output.WriteLine();
+        output.WriteLine(">>> Warming up the engines...");
+        output.WriteLine();
+    }
+
+    /// <summary>
+    /// The last line of a successful startup, shown after the summaries and before the live monitoring begins.
+    /// </summary>
+    private void WriteReady(TextWriter output)
+    {
+        output.WriteLine();
+        output.WriteLine(ConsoleColors.Pink("All set. Starting to watch your files..."));
+        output.WriteLine(ConsoleColors.Pink("Press S at any time to see the current risk score."));
+        AlertLogNotice.Write(output);
+        output.WriteLine();
     }
 
     /// <summary>
@@ -194,7 +238,7 @@ public sealed class StartupRunner(
             return new StartupResult(Failure);
         }
 
-        output.WriteLine("Existing baseline loaded. Run FileGuard with --rebaseline to build a new one.");
+        output.WriteLine(ConsoleColors.Pink("Existing baseline loaded. Run FileGuard with --rebaseline to build a new one."));
         BaselineSummary.Write(existing, baselineStore.Location, output);
         RiskScoreSummary.Write(settings.Risk, output);
 
@@ -206,6 +250,7 @@ public sealed class StartupRunner(
             output.WriteLine("Note: this baseline has no canary files. Run FileGuard with --rebaseline to place them.");
         }
 
+        WriteReady(output);
         return new StartupResult(Success, existing);
     }
 

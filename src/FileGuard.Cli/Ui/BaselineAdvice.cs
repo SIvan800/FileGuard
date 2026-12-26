@@ -14,12 +14,12 @@ public static class BaselineAdvice
     public static void Write(string baselineLocation, TextWriter output)
     {
         output.WriteLine();
-        output.WriteLine("IMPORTANT: copy the baseline to a safe place now.");
-        output.WriteLine($"  File: {baselineLocation}");
-        output.WriteLine("  Someone who can write to it (for example malware running as you) could delete it and put another one in its place, and FileGuard could not tell.");
-        output.WriteLine("  Keep the copy where that cannot happen: a removable drive, another computer or read-only storage. A copy on the same disk can be deleted too.");
-        output.WriteLine("  If something looks wrong, stop FileGuard, put the safe copy back in place of baseline.json and start FileGuard again.");
-        output.WriteLine("  The scan at startup then reports every difference between the files now and the safe baseline.");
-        output.WriteLine("  After large changes you made yourself, run FileGuard with --rebaseline and keep a new copy.");
+        output.WriteLine(ConsoleColors.Pink("We strongly recommend: copy the baseline to a safe place now."));
+        output.WriteLine(ConsoleColors.Pink($"  File: {baselineLocation}"));
+        output.WriteLine(ConsoleColors.Pink("  Someone who can write to it (for example malware running as you) could delete it and put another one in its place, and FileGuard could not tell."));
+        output.WriteLine(ConsoleColors.Pink("  Keep the copy where that cannot happen: a removable drive, another computer or read-only storage. A copy on the same disk can be deleted too."));
+        output.WriteLine(ConsoleColors.Pink("  If something looks wrong, stop FileGuard, put the safe copy back in place of baseline.json and start FileGuard again."));
+        output.WriteLine(ConsoleColors.Pink("  The scan at startup then reports every difference between the files now and the safe baseline."));
+        output.WriteLine(ConsoleColors.Pink("  After large changes you made yourself, run FileGuard with --rebaseline and keep a new copy."));
     }
 }

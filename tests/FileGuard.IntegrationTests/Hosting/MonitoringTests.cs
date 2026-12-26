@@ -282,7 +282,7 @@ public sealed class MonitoringTests : IAsyncDisposable
 
         await File.WriteAllBytesAsync(file, System.Security.Cryptography.RandomNumberGenerator.GetBytes(20_000));
 
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {file}"), "an entropy warning for the file");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {Path.GetFileName(file)} ("), "an entropy warning for the file");
     }
 
     [Fact]
@@ -315,14 +315,14 @@ public sealed class MonitoringTests : IAsyncDisposable
         // What ransomware does: encrypt the content, rename the file, leave a note.
         // Each step waits for its report, so the analyzer always sees the file where the event says it is.
         await File.WriteAllBytesAsync(oldPath, System.Security.Cryptography.RandomNumberGenerator.GetBytes(20_000));
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {oldPath}"), "an entropy warning for the encrypted file");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {Path.GetFileName(oldPath)} ("), "an entropy warning for the encrypted file");
 
         var newPath = _temp.Combine(@"monitored\budget.txt.locked");
         File.Move(oldPath, newPath);
-        await Eventually.TrueAsync(() => _log.Contains("Warning: Suspicious suffix:") && _log.Contains(newPath), "a suffix warning for the renamed file");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Suspicious suffix: {Path.GetFileName(newPath)} ("), "a suffix warning for the renamed file");
 
         var note = _temp.CreateFile(@"monitored\HOW_TO_DECRYPT.txt", "pay us");
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Ransom-note-like file name: {note}"), "a ransom note warning");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Ransom-note-like file name: {Path.GetFileName(note)} ("), "a ransom note warning");
     }
 
     // ---- canary files: the first run places them, and from then on any change to one of them is reported
@@ -341,8 +341,8 @@ public sealed class MonitoringTests : IAsyncDisposable
 
         await File.WriteAllBytesAsync(canary, System.Security.Cryptography.RandomNumberGenerator.GetBytes(CanaryContent.Bytes.Length));
 
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file modified: {canary}"), "a canary warning for the encrypted canary");
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {canary}"), "an entropy warning for the encrypted canary");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file: {Path.GetFileName(canary)} (modified)"), "a canary warning for the encrypted canary");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {Path.GetFileName(canary)} ("), "an entropy warning for the encrypted canary");
     }
 
     [Fact]
@@ -356,7 +356,7 @@ public sealed class MonitoringTests : IAsyncDisposable
 
         File.Delete(canary);
 
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file deleted: {canary}"), "a canary warning for the deleted canary");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file: {Path.GetFileName(canary)} (deleted)"), "a canary warning for the deleted canary");
     }
 
     [Fact]
@@ -373,8 +373,8 @@ public sealed class MonitoringTests : IAsyncDisposable
 
         File.Move(canary, renamed);
 
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file renamed: {canary} -> {renamed}"), "a canary warning for the renamed canary");
-        await Eventually.TrueAsync(() => _log.Contains("Warning: Suspicious suffix:") && _log.Contains(renamed), "a suffix warning for the renamed canary");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file: {Path.GetFileName(renamed)} (renamed)"), "a canary warning for the renamed canary");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Suspicious suffix: {Path.GetFileName(renamed)} ("), "a suffix warning for the renamed canary");
     }
 
     [Fact]
@@ -387,7 +387,7 @@ public sealed class MonitoringTests : IAsyncDisposable
         File.Delete(canary); // FileGuard is "off"
         await StartMonitoringAsync(startup);
 
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file deleted: {canary}"), "the startup scan to find the missing canary");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file: {Path.GetFileName(canary)} (deleted)"), "the startup scan to find the missing canary");
     }
 
     [Fact]
@@ -435,7 +435,7 @@ public sealed class MonitoringTests : IAsyncDisposable
         var canary = CanaryPath();
 
         File.Delete(canary);
-        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file deleted: {canary}"), "the deletion to be reported");
+        await Eventually.TrueAsync(() => _log.Contains($"Warning: Canary file: {Path.GetFileName(canary)} (deleted)"), "the deletion to be reported");
 
         await Eventually.StaysFalseAsync(() => File.Exists(canary), TimeSpan.FromSeconds(1.5), "FileGuard must not hide a deleted canary by re-creating it");
     }
@@ -457,11 +457,11 @@ public sealed class MonitoringTests : IAsyncDisposable
         foreach (var original in originals)
         {
             await File.WriteAllBytesAsync(original, System.Security.Cryptography.RandomNumberGenerator.GetBytes(20_000));
-            await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {original}"), "an entropy warning for the encrypted file");
+            await Eventually.TrueAsync(() => _log.Contains($"Warning: Entropy increase: {Path.GetFileName(original)} ("), "an entropy warning for the encrypted file");
 
             var renamed = original + ".locked";
             File.Move(original, renamed);
-            await Eventually.TrueAsync(() => _log.Contains($"Warning: Suspicious suffix: {renamed}"), "a suffix warning for the renamed file");
+            await Eventually.TrueAsync(() => _log.Contains($"Warning: Suspicious suffix: {Path.GetFileName(renamed)} ("), "a suffix warning for the renamed file");
         }
 
         await Eventually.TrueAsync(() => _alerts.Alerts.Any(a => a.Severity == Severity.Warning), "a Warning alert");

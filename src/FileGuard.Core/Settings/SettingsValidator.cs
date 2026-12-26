@@ -208,6 +208,11 @@ public static class SettingsValidator
             errors.Add("Detection:EntropyIncrease:MinimumFileSizeBytes must be at least 1.");
         }
 
+        if (detection.RenameGracePeriod < TimeSpan.Zero || detection.RenameGracePeriod > TimeSpan.FromMinutes(5))
+        {
+            errors.Add("Detection:RenameGracePeriod must be between 00:00:00 (off) and 00:05:00.");
+        }
+
         for (var i = 0; i < detection.SuspiciousSuffixes.Count; i++)
         {
             var suffix = detection.SuspiciousSuffixes[i];

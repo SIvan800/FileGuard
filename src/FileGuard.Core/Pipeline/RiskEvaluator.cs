@@ -19,35 +19,44 @@ namespace FileGuard.Core.Pipeline;
 /// signal has arrived for longer than the window, and the next signal then starts a new one. Without a timer this is noticed only when that next
 /// signal arrives, and the end of an incident is not announced; both are known limits of this first version.
 /// Signals about the same file and type are kept once (the newest), so a file that is modified a hundred times is one entry.
-/// Nothing here is thread-safe on purpose: one loop (RunAsync) is the only caller. Every alert goes to all registered sinks; a sink that fails is
-/// logged and does not stop the others.
+/// The loop (RunAsync) is the only one that adds signals and evaluates, but the user can ask for the current score at any moment (Snapshot, from the
+/// S key), so the notebook is guarded by a lock. Every alert goes to all registered sinks; a sink that fails is logged and does not stop the others.
+/// When the score changes without an alert (for example from 20 to 40 while still Info) the registered score observers are told, so the user sees
+/// the score move even though the severity did not.
 /// </summary>
 public sealed class RiskEvaluator(
     SignalQueue queue,
     RiskScorer scorer,
     RiskSettings settings,
     IEnumerable<IAlertSink> sinks,
-    ILogger<RiskEvaluator> logger)
+    ILogger<RiskEvaluator> logger,
+    IEnumerable<IScoreObserver>? scoreObservers = null)
 {
     private const int MaxBatchSize = 1000;
 
+    private readonly object _gate = new();
+    private readonly List<IScoreObserver> _scoreObservers = [.. scoreObservers ?? []];
     private readonly Dictionary<string, DetectionSignal> _fileSignals = new(StringComparer.Ordinal);
     private readonly List<FileActivitySignal> _activitySignals = [];
     private DateTimeOffset? _latest;
     private Severity? _alerted;
+    private int _lastScore;
 
     /// <summary>
     /// Records a signal about a single file. It does not recalculate; call Evaluate after adding.
     /// </summary>
     public void Add(DetectionSignal signal)
     {
-        Observe(signal.DetectedAt);
-
-        var key = $"{signal.GetType().Name}|{signal.Path.ToUpperInvariant()}|{signal.OldPath?.ToUpperInvariant()}";
-
-        if (!_fileSignals.TryGetValue(key, out var existing) || existing.DetectedAt <= signal.DetectedAt)
+        lock (_gate)
         {
-            _fileSignals[key] = signal;
+            Observe(signal.DetectedAt);
+
+            var key = $"{signal.GetType().Name}|{signal.Path.ToUpperInvariant()}|{signal.OldPath?.ToUpperInvariant()}";
+
+            if (!_fileSignals.TryGetValue(key, out var existing) || existing.DetectedAt <= signal.DetectedAt)
+            {
+                _fileSignals[key] = signal;
+            }
         }
     }
 
@@ -56,8 +65,28 @@ public sealed class RiskEvaluator(
     /// </summary>
     public void Add(FileActivitySignal signal)
     {
-        Observe(signal.DetectedAt);
-        _activitySignals.Add(signal);
+        lock (_gate)
+        {
+            Observe(signal.DetectedAt);
+            _activitySignals.Add(signal);
+        }
+    }
+
+    /// <summary>
+    /// The assessment as it is at the given moment: what is still inside the window counted back from that moment, weighed together.
+    /// It changes nothing, so asking never affects alerts. Because the evaluator has no timer, this is also how the score is seen to fall
+    /// after the evidence has aged out, which Evaluate only notices when the next signal arrives.
+    /// </summary>
+    public RiskAssessment Snapshot(DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var cutoff = now - settings.Window;
+
+            return scorer.Assess(
+                _fileSignals.Values.Where(signal => signal.DetectedAt >= cutoff).ToList(),
+                _activitySignals.Where(signal => signal.DetectedAt >= cutoff).ToList());
+        }
     }
 
     /// <summary>
@@ -66,28 +95,65 @@ public sealed class RiskEvaluator(
     /// </summary>
     public Alert? Evaluate()
     {
-        if (_latest is not { } now)
+        lock (_gate)
         {
-            return null;
+            if (_latest is not { } now)
+            {
+                return null;
+            }
+
+            var cutoff = now - settings.Window;
+            foreach (var key in _fileSignals.Where(pair => pair.Value.DetectedAt < cutoff).Select(pair => pair.Key).ToList())
+            {
+                _fileSignals.Remove(key);
+            }
+
+            _activitySignals.RemoveAll(signal => signal.DetectedAt < cutoff);
+
+            var assessment = scorer.Assess(_fileSignals.Values, _activitySignals);
+
+            if (assessment.Severity is not { } severity || (_alerted is { } alerted && severity <= alerted))
+            {
+                NotifyScoreChange(assessment);
+                return null;
+            }
+
+            _alerted = severity;
+            _lastScore = assessment.Score;
+            return new Alert(now, severity, assessment);
+        }
+    }
+
+    /// <summary>
+    /// Tells the score observers that the score moved, unless it is a change nobody needs to hear about: the score is below the Info threshold
+    /// and was below it before too.
+    /// </summary>
+    private void NotifyScoreChange(RiskAssessment assessment)
+    {
+        var previous = _lastScore;
+        if (assessment.Score == previous)
+        {
+            return;
         }
 
-        var cutoff = now - settings.Window;
-        foreach (var key in _fileSignals.Where(pair => pair.Value.DetectedAt < cutoff).Select(pair => pair.Key).ToList())
+        _lastScore = assessment.Score;
+
+        if (assessment.Severity is null && previous < settings.Thresholds.Info)
         {
-            _fileSignals.Remove(key);
+            return;
         }
 
-        _activitySignals.RemoveAll(signal => signal.DetectedAt < cutoff);
-
-        var assessment = scorer.Assess(_fileSignals.Values, _activitySignals);
-
-        if (assessment.Severity is not { } severity || (_alerted is { } alerted && severity <= alerted))
+        foreach (var observer in _scoreObservers)
         {
-            return null;
+            try
+            {
+                observer.ScoreChanged(previous, assessment.Score, assessment.Severity);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "The score observer {Observer} failed.", observer.GetType().Name);
+            }
         }
-
-        _alerted = severity;
-        return new Alert(now, severity, assessment);
     }
 
     /// <summary>
@@ -170,6 +236,7 @@ public sealed class RiskEvaluator(
             if (time - latest > settings.Window)
             {
                 _alerted = null;
+                _lastScore = 0;
             }
 
             if (time > latest)

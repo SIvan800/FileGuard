@@ -61,6 +61,18 @@ public sealed class ChangeTracker
     }
 
     /// <summary>
+    /// True when the last thing FileGuard saw at this path is a file that exists. SuffixRenameGrace uses it to see whether
+    /// a file that was renamed away has been put back under its original name.
+    /// </summary>
+    public bool IsPresent(string path)
+    {
+        lock (_gate)
+        {
+            return _known.TryGetValue(path, out var known) && known.Exists;
+        }
+    }
+
+    /// <summary>
     /// True when FileGuard knows of existing files inside the given path, which means the path was a directory.
     /// The analyzer uses it to notice that a directory was removed or renamed, which the watcher reports without listing the files inside.
     /// </summary>

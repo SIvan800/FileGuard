@@ -1,4 +1,3 @@
-using System.Globalization;
 using FileGuard.Core.Interfaces;
 using FileGuard.Core.Models;
 using FileGuard.Core.Services;
@@ -25,6 +24,7 @@ public sealed class FileChangeAnalyzer(
     ChangeTracker tracker,
     IEnumerable<IFileChangeDetector> detectors,
     SignalQueue signals,
+    SuffixRenameGrace renameGrace,
     RetryPolicy retryPolicy,
     ReconciliationTrigger trigger,
     TimeProvider timeProvider,
@@ -93,8 +93,10 @@ public sealed class FileChangeAnalyzer(
 
                 if (change is not null)
                 {
-                    logger.LogInformation("{Description}", Describe(change));
-                    ReportSignals(change);
+                    // Debug, not Information: every created, modified, renamed or deleted file (Word lock files, temp files) would
+                    // otherwise scroll past on the console. Alerts and warnings are still shown.
+                    logger.LogDebug("{Description}", Describe(change));
+                    ReportSignals(change, cancellationToken);
                 }
             }
             catch (OperationCanceledException)
@@ -112,7 +114,7 @@ public sealed class FileChangeAnalyzer(
     /// Runs every detector on the change, logs what they found as warnings and passes the signals on to the risk score.
     /// A failing detector is logged and the others still run.
     /// </summary>
-    private void ReportSignals(FileChange change)
+    private void ReportSignals(FileChange change, CancellationToken cancellationToken)
     {
         foreach (var detector in detectors)
         {
@@ -120,7 +122,15 @@ public sealed class FileChangeAnalyzer(
             {
                 foreach (var signal in detector.Inspect(change))
                 {
-                    logger.LogWarning("{Description}", Describe(signal));
+                    var description = Describe(signal, change);
+
+                    // A suffix change that rests on the rename alone may be a safe save (Word); it is decided on after a short wait.
+                    if (signal is SuspiciousSuffixSignal suffixSignal && renameGrace.TryHold(suffixSignal, description, cancellationToken))
+                    {
+                        continue;
+                    }
+
+                    logger.LogWarning("{Description}", description);
                     signals.Publish(signal);
                 }
             }
@@ -153,38 +163,27 @@ public sealed class FileChangeAnalyzer(
         _ => $"{change.Type}: {change.Path}",
     };
 
-    private static string Describe(DetectionSignal signal) => signal switch
+    /// <summary>
+    /// The warning the user reads for one piece of evidence: what kind it is, which file (its name only; the full paths are in the alerts),
+    /// and what happened to it, for example "Suspicious suffix: report.docx.wncry (renamed)". Nothing else, so the line stays short.
+    /// </summary>
+    private static string Describe(DetectionSignal signal, FileChange change) => signal switch
     {
-        EntropyIncreaseSignal s => string.Create(CultureInfo.InvariantCulture,
-            $"Entropy increase: {s.Path} ({s.BaselineEntropy:F2} -> {s.CurrentEntropy:F2} bits per byte, +{s.Increase:F2})"),
-        SuspiciousSuffixSignal s => $"Suspicious suffix: {s.Path} ({DescribeSuffix(s)})",
-        RansomNoteSignal s => $"Ransom-note-like file name: {s.Path} (matches '{s.Pattern}')",
-        CanarySignal s => DescribeCanary(s),
-        _ => $"{signal.GetType().Name}: {signal.Path}",
+        EntropyIncreaseSignal s => $"Entropy increase: {NameOf(s.Path)} ({WordFor(change.Type)})",
+        SuspiciousSuffixSignal s => $"Suspicious suffix: {NameOf(s.Path)} ({WordFor(change.Type)})",
+        RansomNoteSignal s => $"Ransom-note-like file name: {NameOf(s.Path)} ({WordFor(change.Type)})",
+        CanarySignal s => $"Canary file: {NameOf(s.Path)} ({(s.Type == ChangeType.Created ? "replaced" : WordFor(s.Type))})",
+        _ => $"{signal.GetType().Name}: {NameOf(signal.Path)} ({WordFor(change.Type)})",
     };
 
-    private static string DescribeCanary(CanarySignal signal) => signal.Type switch
+    private static string NameOf(string path) => Path.GetFileName(path);
+
+    private static string WordFor(ChangeType type) => type switch
     {
-        ChangeType.Renamed => $"Canary file renamed: {signal.OldPath} -> {signal.Path}",
-        ChangeType.Deleted => $"Canary file deleted: {signal.Path}",
-        ChangeType.Created => $"Canary file replaced with different content: {signal.Path}",
-        _ => $"Canary file modified: {signal.Path}",
+        ChangeType.Created => "created",
+        ChangeType.Modified => "modified",
+        ChangeType.Renamed => "renamed",
+        ChangeType.Deleted => "deleted",
+        _ => type.ToString().ToLowerInvariant(),
     };
-
-    private static string DescribeSuffix(SuspiciousSuffixSignal signal)
-    {
-        var descriptions = new List<string>();
-
-        if (signal.MatchedRules.HasFlag(SuffixRules.OnSuspiciousList))
-        {
-            descriptions.Add($"{signal.Suffix} is on the suspicious list");
-        }
-
-        if (signal.MatchedRules.HasFlag(SuffixRules.ChangedOnRename))
-        {
-            descriptions.Add($"changed from '{signal.OldSuffix}' to '{signal.Suffix}' by a rename");
-        }
-
-        return string.Join("; ", descriptions);
-    }
 }

@@ -32,8 +32,10 @@ public class FileChangeAnalyzerTests
 
         _queue = new AnalysisQueue(_time);
         _tracker.Load(BaselineOf(Entry(Doc, "AAA")));
-        _analyzer = new FileChangeAnalyzer(_queue, _reader, _tracker, _detectors, _signals, new RetryPolicy(settings), _trigger, _time, _logger);
+        _analyzer = new FileChangeAnalyzer(_queue, _reader, _tracker, _detectors, _signals, Grace(), new RetryPolicy(settings), _trigger, _time, _logger);
     }
+
+    private SuffixRenameGrace Grace() => new(_tracker, _signals, new DetectionSettings(), _time, new ListLogger<SuffixRenameGrace>());
 
     private static AnalysisRequest Request(string path = Doc, string? oldPath = null, int attempt = 0) =>
         new(path, oldPath, AnalysisSource.Live, attempt);
@@ -199,7 +201,7 @@ public class FileChangeAnalyzerTests
         _queue.Enqueue(Request(@"C:\Docs\unscripted.bin")); // the reader answers NotFound, which is harmless
         _queue.Enqueue(Request());
 
-        await Wait.UntilAsync(() => _logger.Messages.Any(m => m == $"Information: Modified: {Doc}"));
+        await Wait.UntilAsync(() => _logger.Messages.Any(m => m == $"Debug: Modified: {Doc}"));
         await cancellation.CancelAsync();
         await running.WaitAsync(Wait.Limit);
     }
@@ -208,7 +210,7 @@ public class FileChangeAnalyzerTests
     public async Task RunningLoop_ContinuesAfterAnUnexpectedError()
     {
         var throwing = new ThrowingReader(Doc);
-        var analyzer = new FileChangeAnalyzer(_queue, throwing, _tracker, _detectors, _signals, new RetryPolicy(new FileGuardSettings()), _trigger, _time, _logger);
+        var analyzer = new FileChangeAnalyzer(_queue, throwing, _tracker, _detectors, _signals, Grace(), new RetryPolicy(new FileGuardSettings()), _trigger, _time, _logger);
         using var cancellation = new CancellationTokenSource();
         var running = analyzer.RunAsync(cancellation.Token);
 
@@ -245,10 +247,10 @@ public class FileChangeAnalyzerTests
 
         await RunUntilAsync(() => _logger.Messages.Count(m => m.StartsWith("Warning")) >= 3);
 
-        Assert.Contains($"Information: Modified: {Doc}", _logger.Messages);
-        Assert.Contains($"Warning: Ransom-note-like file name: {Doc} (matches '*NOTE*')", _logger.Messages);
-        Assert.Contains($"Warning: Entropy increase: {Doc} (4.00 -> 7.90 bits per byte, +3.90)", _logger.Messages);
-        Assert.Contains(_logger.Messages, m => m.StartsWith("Warning: Suspicious suffix:") && m.Contains("is on the suspicious list") && m.Contains("changed from '.docx' to '.locked'"));
+        Assert.Contains($"Debug: Modified: {Doc}", _logger.Messages);
+        Assert.Contains("Warning: Ransom-note-like file name: report.docx (modified)", _logger.Messages);
+        Assert.Contains("Warning: Entropy increase: report.docx (modified)", _logger.Messages);
+        Assert.Contains("Warning: Suspicious suffix: report.docx (modified)", _logger.Messages);
     }
 
     [Fact]
@@ -259,7 +261,7 @@ public class FileChangeAnalyzerTests
 
         await RunUntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Warning")));
 
-        Assert.Contains($"Warning: Canary file modified: {Doc}", _logger.Messages);
+        Assert.Contains("Warning: Canary file: report.docx (modified)", _logger.Messages);
     }
 
     [Fact]
@@ -284,7 +286,7 @@ public class FileChangeAnalyzerTests
         _detectors.Add(new FixedDetector(_ => []));
         _reader.Returns(Doc, Ok("BBB"));
 
-        await RunUntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Information: Modified")));
+        await RunUntilAsync(() => _logger.Messages.Any(m => m.StartsWith("Debug: Modified")));
 
         Assert.DoesNotContain(_logger.Messages, m => m.StartsWith("Warning"));
     }
@@ -308,7 +310,7 @@ public class FileChangeAnalyzerTests
         _detectors.Add(detector);
         _reader.Returns(Doc, Ok("AAA"), Ok("BBB"));
 
-        await RunUntilAsync(() => detector.InspectCount >= 1 && _logger.Messages.Any(m => m.StartsWith("Information: Modified")), enqueueTwice: true);
+        await RunUntilAsync(() => detector.InspectCount >= 1 && _logger.Messages.Any(m => m.StartsWith("Debug: Modified")), enqueueTwice: true);
 
         Assert.Equal(1, detector.InspectCount);
     }

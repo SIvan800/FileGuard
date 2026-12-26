@@ -1,4 +1,5 @@
 using FileGuard.Core.Detection;
+using FileGuard.Core.Interfaces;
 using FileGuard.Core.Models;
 using FileGuard.Core.Pipeline;
 using FileGuard.Core.Settings;
@@ -19,13 +20,14 @@ public class RiskEvaluatorTests
     private readonly SignalQueue _queue = new();
     private readonly CollectingAlertSink _sink = new();
     private readonly ListLogger<RiskEvaluator> _logger = new();
+    private readonly ScoreLog _scores = new();
     private readonly RiskEvaluator _evaluator;
 
     public RiskEvaluatorTests()
     {
         _settings.EntropyIncreaseFilesForFullWeight = 5;
         _settings.SuspiciousSuffixFilesForFullWeight = 3;
-        _evaluator = new RiskEvaluator(_queue, new RiskScorer(_settings), _settings, [_sink], _logger);
+        _evaluator = new RiskEvaluator(_queue, new RiskScorer(_settings), _settings, [_sink], _logger, [_scores]);
     }
 
     private static DateTimeOffset At(int seconds) => Now.AddSeconds(seconds);
@@ -336,5 +338,69 @@ public class RiskEvaluatorTests
 
         await stop.CancelAsync();
         await loop.WaitAsync(Wait.Limit);
+    }
+
+    // ---- the score moving without an alert, and the score on request
+
+    private Alert? FeedRate()
+    {
+        _evaluator.Add(Rate());
+        return _evaluator.Evaluate();
+    }
+
+    private sealed class ScoreLog : IScoreObserver
+    {
+        public List<(int Previous, int New, Severity? Severity)> Changes { get; } = [];
+
+        public void ScoreChanged(int previousScore, int newScore, Severity? severity) => Changes.Add((previousScore, newScore, severity));
+    }
+
+    [Fact]
+    public void AScoreThatRisesInsideTheSameSeverity_IsReportedToTheObservers_WithoutANewAlert()
+    {
+        Assert.Equal(Severity.Info, FeedRate()!.Severity); // 20, announced by the alert itself
+        Assert.Empty(_scores.Changes);
+
+        Assert.Null(Feed(Entropy(1))); // + 4: still Info, so no alert
+
+        var change = Assert.Single(_scores.Changes);
+        Assert.Equal(20, change.Previous);
+        Assert.Equal(24, change.New);
+        Assert.Equal(Severity.Info, change.Severity);
+    }
+
+    [Fact]
+    public void ScoresBelowInfo_AreNotReported()
+    {
+        Assert.Null(Feed(Entropy(1))); // 4
+
+        Assert.Empty(_scores.Changes);
+    }
+
+    [Fact]
+    public void AnAlert_IsNotAlsoReportedAsAScoreChange()
+    {
+        FeedRate();
+        Feed(new CanarySignal(@"C:\Docs\Important-Notes.txt", At(5), ChangeType.Deleted, null)); // 40, Warning alert
+
+        Assert.Empty(_scores.Changes);
+    }
+
+    [Fact]
+    public void Snapshot_ShowsTheScoreAtTheGivenMoment_AndForgetsEvidenceOlderThanTheWindow()
+    {
+        FeedRate();
+
+        Assert.Equal(20, _evaluator.Snapshot(At(10)).Score);
+        Assert.Equal(0, _evaluator.Snapshot(At(10) + _settings.Window).Score);
+    }
+
+    [Fact]
+    public void Snapshot_ChangesNothing()
+    {
+        FeedRate();
+        _evaluator.Snapshot(At(10) + _settings.Window);
+
+        Assert.Equal(20, _evaluator.Snapshot(At(10)).Score);
     }
 }

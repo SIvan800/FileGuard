@@ -32,4 +32,12 @@ public class DetectionSettings
     /// the file name only, without regard to case.
     /// </summary>
     public List<string> RansomNotePatterns { get; set; } = [];
+
+    /// <summary>
+    /// How long a suffix signal that rests only on "a known file was renamed to a different suffix" is held back before it counts.
+    /// If the original name is occupied again by then, the rename was part of a safe save (Word renames the document to ~WRL0002.tmp,
+    /// writes the new version, and gives it the original name a moment later) and the signal is dropped. 0 switches the wait off.
+    /// A signal for a suffix on the suspicious list is never held back.
+    /// </summary>
+    public TimeSpan RenameGracePeriod { get; set; } = TimeSpan.FromSeconds(10);
 }
